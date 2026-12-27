@@ -3,6 +3,7 @@
 set -eu
 target="$(xcrun simctl list devices available -j | python3 -c 'import json,sys;print(next(d["udid"] for ver,devices in json.load(sys.stdin)["devices"].items() if "iOS" in ver for d in devices if d["name"].startswith("iPhone")))' )"
 
+xcrun simctl boot "$target" || true
 app="$RUNNER_TEMP/Mimaji.app"
 mkdir -p "$app"
 cp Info.plist "$app/"
@@ -48,7 +49,6 @@ Path("Audit.swift").write_text(s[:start]+'''
      store.pending=nil
     }
     store.host="https://nas.example.com"
-    UserDefaults.standard.set(shot,forKey:"ready")
     UserDefaults.standard.set("SIM_OK",forKey:"audit")
    }'''+s[end:])
 s=Path("Native.swift").read_text()
@@ -56,10 +56,26 @@ s=s.replace("try await v.load(silent:true)","return")
 s=s.replace('var tab=0','var tab=Int(ProcessInfo.processInfo.environment["SHOT"] ?? "0") ?? 0')
 s=s.replace('var path=[String]()','var path=ProcessInfo.processInfo.environment["SHOT"]=="detail" ? ["0"]:[]')
 s=s.replace('var draft:Draft?', 'var draft:Draft? = ProcessInfo.processInfo.environment["SHOT"]=="edit" ? Draft(row:["uid":"0","platform":"Apple","pass":"sample","user":"hello@example.com"],tag:"demo"):nil')
+# Mark a visible SwiftUI page, not just the arrival of sample data.
+s=s.replace('struct NativeLibrary:View {', """
+extension View{
+ func readyFrame(_ requested:String)->some View{
+  self.onAppear{
+   guard ProcessInfo.processInfo.environment["SHOT"]==requested else{return}
+   DispatchQueue.main.asyncAfter(deadline:.now()+1.5){
+    UserDefaults.standard.set(requested,forKey:"ready")
+   }
+  }
+ }
+}
+struct NativeLibrary:View {
+""")
+s=s.replace("case 0:home;case 1:codes;case 2:generator;default:settings", 'case 0:home.readyFrame("0");case 1:codes.readyFrame("1");case 2:generator.readyFrame("2");default:settings.readyFrame("3")')
+s=s.replace('id in detail(id).toolbar','id in detail(id).readyFrame("detail").toolbar')
+s=s.replace('d in Editor(d:d)','d in Editor(d:d).readyFrame("edit")')
 Path("Preview.swift").write_text(s)
 PY
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios16.0-simulator" Vault.swift OTP.swift Preview.swift Audit.swift -o "$app/Mimaji"
-xcrun simctl boot "$target" || true
 codesign --force --sign - "$app"
 xcrun simctl bootstatus "$target" -b
 xcrun simctl install "$target" "$app"
@@ -80,9 +96,17 @@ for n in {1..50}; do
      sleep 1
     done
     test "$(plutil -extract ready raw -o - "$data/Library/Preferences/cn.mimaji.audit.plist")" = "$shot"
-    sleep 3
+    sleep 7
     xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/$shot.png"
-    if [ "$shot" == 1 ];then sleep 3; xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/otp.png";fi
+    if [ "$shot" == 1 ];then
+     sleep 9
+     xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/otp.png"
+     if cmp -s "$RUNNER_TEMP/shots/1.png" "$RUNNER_TEMP/shots/otp.png";then
+      sleep 9
+      xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/otp.png"
+      ! cmp -s "$RUNNER_TEMP/shots/1.png" "$RUNNER_TEMP/shots/otp.png" || exit 1
+     fi
+    fi
   done
   exit 0
  fi

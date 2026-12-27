@@ -82,7 +82,7 @@ extension View{
    .shadow(color:.black.opacity(0.025),radius:6,y:2)
  }
  func insetPage()->some View{
-  padding(.horizontal,18).padding(.top,12).padding(.bottom,32).frame(maxWidth:650).frame(maxWidth:.infinity)
+  padding(.horizontal,18).padding(.top,8).padding(.bottom,20).frame(maxWidth:650).frame(maxWidth:.infinity)
  }
 }
 struct Waves:View{
@@ -340,7 +340,7 @@ struct NativeLibrary:View {
     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
     TextField("",text:$query,prompt:Text("搜索账号、名称或网站").foregroundColor(muted)).autocorrectionDisabled().textInputAutocapitalization(.never)
     if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}}
-   }.padding(.horizontal,15).frame(height:47).panel(17)
+   }.padding(.horizontal,15).frame(height:46).panel(16)
    ScrollView(.horizontal,showsIndicators:false){
     HStack(spacing:8){
      ForEach(visibleGroups,id:\.self){g in
@@ -437,7 +437,7 @@ struct NativeLibrary:View {
   }.contentShape(Rectangle()).frame(minHeight:54)
  }
  var settings:some View{
-  VStack(alignment:.leading,spacing:15){
+  VStack(alignment:.leading,spacing:13){
    VStack(alignment:.leading,spacing:13){
     HStack{
      Image(systemName:"externaldrive.connected.to.line.below").font(.title2)
@@ -478,7 +478,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity)
+   Text("密码集  ·  2.0.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -501,21 +501,20 @@ struct NativeLibrary:View {
  }
  var body:some View{
   NavigationStack(path:$path){
-   ScrollViewReader{proxy in
-   ScrollView{
-    Group{
-     switch tab{case 0:home;case 1:codes;case 2:generator;default:settings}
-    }.insetPage()
-   }.id(tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
-    .safeAreaInset(edge:.top,spacing:0){
-     header(["密码集","验证码","密码生成器","设置"][tab])
-      .padding(.horizontal,18).padding(.vertical,8).frame(maxWidth:650)
-      .frame(maxWidth:.infinity).background(.ultraThinMaterial)
-    }
-    .safeAreaInset(edge:.bottom,spacing:0){if !keyboard{dock}}
-    .onChange(of:naming){on in
-     if on{DispatchQueue.main.asyncAfter(deadline:.now()+0.36){if naming{withAnimation{proxy.scrollTo("saveGenerator",anchor:.bottom)}}}}
-    }
+   VStack(spacing:0){
+    header(["密码集","验证码","密码生成器","设置"][tab])
+     .padding(.horizontal,18).padding(.vertical,8).frame(maxWidth:650)
+    ScrollViewReader{proxy in
+     ScrollView{
+      Group{
+       switch tab{case 0:home;case 1:codes;case 2:generator;default:settings}
+      }.insetPage()
+     }.id(tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
+      .onChange(of:naming){on in
+       if on{DispatchQueue.main.asyncAfter(deadline:.now()+0.36){if naming{withAnimation{proxy.scrollTo("saveGenerator",anchor:.bottom)}}}}
+      }
+    }.clipped()
+    if !keyboard{dock}
    }
     .background(Sky()).toolbar(.hidden,for:.navigationBar)
     .navigationDestination(for:String.self){id in detail(id).toolbar(.visible,for:.navigationBar)}
