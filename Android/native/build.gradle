@@ -1,7 +1,7 @@
 plugins {
  id 'com.android.application' version '8.7.3'
- id 'org.jetbrains.kotlin.android' version '2.0.21'
- id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
+ id 'org.jetbrains.kotlin.android' version '2.0.31'
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.0.31'
 }
 android {
  namespace 'cn.mimaji.personal'
@@ -10,8 +10,8 @@ android {
   applicationId 'cn.mimaji.personal'
   minSdk 29
   targetSdk 35
-  versionCode 20002
-  versionName '2.0.2'
+  versionCode 20003
+  versionName '2.0.3'
  }
  sourceSets.main.res.srcDirs = ['../res']
  buildFeatures { compose true }

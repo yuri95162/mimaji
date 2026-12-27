@@ -62,15 +62,23 @@ private fun JSONObject.displayTitle(show:Boolean):String{
  return text("platform").takeUnless{it.isBlank()||it==text("user")||'@' in it}?:text("kind").ifBlank{"账号"}
 }
 private fun site(raw:String):Uri?=runCatching{
- val s=raw.trim()
+ val s=java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC).trim()
  require(s.isNotEmpty() && s.none{it.isWhitespace()||it=='\\'})
- val local=Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)([:/?#]|$)""").containsMatchIn(s)
+ val local=Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)([:/?#]|$)""").containsMatchIn(s)
  val u=Uri.parse(if("://" in s)s else (if(local)"http://" else "https://")+s).normalizeScheme()
  require(u.scheme in listOf("http","https") && !u.host.isNullOrEmpty() && u.userInfo==null)
  require(!u.encodedAuthority.orEmpty().contains('%') && !u.encodedAuthority.orEmpty().endsWith(":"))
  require(u.encodedAuthority.orEmpty().substringAfterLast(':',"").let{it.isEmpty() || it.toIntOrNull() in 1..65535 || u.encodedAuthority.orEmpty().endsWith("]")})
  u
 }.getOrNull()
+private fun destination(row:JSONObject):Uri?{
+ if(row.text("link").isNotBlank())return site(row.text("link"))
+ for(k in listOf("platform","name")){
+  val text=java.text.Normalizer.normalize(row.text(k),java.text.Normalizer.Form.NFKC).trim()
+  if(Regex("""^(https?://|(\d{1,3}\.){3}\d{1,3}([:/?#]|$)|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([:/?#]|$))""").containsMatchIn(text))site(text)?.let{return it}
+ }
+ return null
+}
 private fun otp(value:String,now:Long):String=runCatching{
  val u=if(value.startsWith("otpauth://totp/"))Uri.parse(value) else null
  val digits=u?.getQueryParameter("digits")?.toInt()?:6
@@ -269,7 +277,7 @@ open class Main:ComponentActivity(){
    val k=raw?:SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pass.toCharArray(),dec(b.getString("salt")),600000,256)).encoded
    k to decrypt(b,k)
   }
-  key=k;db=data;last=System.currentTimeMillis();if(!readOnly && !device.cache(b.toString()))message="本机离线副本未更新"
+  key=k;db=data;revealed=true;last=System.currentTimeMillis();if(!readOnly && !device.cache(b.toString()))message="本机离线副本未更新"
   event("已解锁")
   promptDraft=pending?.first==tag
  }
@@ -435,7 +443,7 @@ open class Main:ComponentActivity(){
    }
    if(busy)CircularProgressIndicator(Modifier.size(22.dp))
    }
-   Text("密码集  ·  2.0.2",fontSize=13.sp,color=subdued)
+   Text("密码集  ·  2.0.3",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -451,6 +459,7 @@ open class Main:ComponentActivity(){
   val current=all.find{it.text("uid")==selected}
   val edit=editing
   val tabs=listOf("密码","验证码","生成器","设置")
+  var page by remember{mutableStateOf("")}
   var purge by remember{mutableStateOf(false)}
   if(purge)AlertDialog(onDismissRequest={purge=false},title={Text("清空回收站？")},text={Text("将永久删除回收站全部记录，历史备份可能仍保留副本。")},confirmButton={
    TextButton(enabled=!busy&&!readOnly,onClick={
@@ -471,7 +480,7 @@ open class Main:ComponentActivity(){
     }
    }){Text("继续编辑")}
   },dismissButton={TextButton(onClick={pending=null;promptDraft=false}){Text("丢弃")}})
-  fun back(){when{edit!=null->{pending=null;editing=null};selected!=""->selected="";query!=""->query="";else->tab=0}}
+  fun back(){when{edit!=null->{pending=null;editing=null};selected!=""->selected="";page!=""->page="";query!=""->query="";else->tab=0}}
   BackHandler(edit!=null||selected!=""||tab!=0||query!=""){if(!busy)back()}
   LaunchedEffect(tab,selected){if(tab==1||selected!="")while(true){tick=System.currentTimeMillis();delay(1000)}}
   val activeIcon=listOf("KeyRound","Timer","Dices","Settings")
@@ -506,7 +515,7 @@ open class Main:ComponentActivity(){
    }
   }
   Scaffold(containerColor=Color.Transparent,modifier=Modifier.imePadding(),bottomBar={
-   if(edit==null&&current==null&&!WindowInsets.isImeVisible){
+   if(page.isEmpty()&&edit==null&&current==null&&!WindowInsets.isImeVisible){
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=9.dp),contentAlignment=Alignment.Center){
      Row(Modifier.widthIn(max=440.dp).fillMaxWidth().shadow(6.dp,CircleShape,spotColor=Color(0x33244a90)).background(surfaceColor).padding(5.dp)){
       tabs.forEachIndexed{i,title->
@@ -522,12 +531,12 @@ open class Main:ComponentActivity(){
     }
    }
   }){padding->
-   val inner=edit!=null||current!=null
+   val inner=edit!=null||current!=null||page.isNotEmpty()
    Column(Modifier.padding(padding).widthIn(max=660.dp).fillMaxSize().padding(horizontal=18.dp)){
     Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
      if(inner)Round("ChevronLeft","返回"){if(!busy)back()}
-     Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
-     Round(if(revealed)"Eye" else "EyeOff",if(revealed)"隐藏全部" else "显示全部"){revealed=!revealed}
+     Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";page.isNotEmpty()->page;tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
+     IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(current!=null&&edit==null)Round("Pencil","编辑",enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(current.toString())}
      if(tab==0&&!inner){
       Box{
@@ -547,7 +556,22 @@ open class Main:ComponentActivity(){
     when{
      edit!=null->Editor(edit,groups)
      current!=null->Detail(current,tick)
-     tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){query="";filter="回收站";tab=0}
+     page=="回收站"->{
+      val deleted=all.filter{it.optLong("trash")>0L}
+      LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
+       if(deleted.isEmpty())item{Text("回收站为空",color=subdued)}
+       items(deleted,key={it.text("uid")}){r->
+        Panel{Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+         Mark(r,38)
+         Column(Modifier.weight(1f)){Text(r.displayTitle(revealed));Text(if(revealed)r.text("user") else "••••••",color=subdued,fontSize=14.sp)}
+         TextButton(enabled=!readOnly&&!busy,onClick={save(JSONObject(r.toString()).put("trash",0))}){Text("恢复")}
+        }}
+       }
+       if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
+      }
+     }
+     page=="安全检查"->Review(all)
+     tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){page=it}
      else->{
       if(tab==0){
        Input("搜索账号、名称或网站",query){query=it}
@@ -665,23 +689,26 @@ open class Main:ComponentActivity(){
    Text(label,Modifier.weight(1f));Glyph("ChevronRight",17,subdued)
   }
  }
- @Composable private fun Profile(total:Int,deleted:Int,trash:()->Unit){
-  var review by remember{mutableStateOf(false)}
-  if(review){
-   val entries=db!!.rows().filter{it.optLong("trash")==0L&&it.text("pass").isNotEmpty()}
-   val counts=entries.groupingBy{it.text("pass")}.eachCount()
-   val reused=entries.filter{counts.getValue(it.text("pass"))>1}
-   val short=entries.filter{it.text("pass").codePointCount(0,it.text("pass").length)<12}
-   AlertDialog(onDismissRequest={review=false},title={Text("安全检查")},text={
-    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-     Text("仅在本机检查。已排除回收站及无密码的记录。",color=subdued,fontSize=14.sp)
-     Text("重复使用 · "+reused.size+" 条",fontWeight=FontWeight.Bold)
-     reused.forEach{Text(it.displayTitle(revealed))}
-     Text("少于 12 个字符 · "+short.size+" 条",fontWeight=FontWeight.Bold)
-     short.forEach{Text(it.displayTitle(revealed))}
-    }
-   },confirmButton={TextButton(onClick={review=false}){Text("完成")}})
+ @Composable private fun Review(all:List<JSONObject>){
+  val entries=all.filter{it.optLong("trash")==0L&&it.text("pass").isNotEmpty()}
+  val counts=entries.groupingBy{it.text("pass")}.eachCount()
+  val reused=entries.filter{counts.getValue(it.text("pass"))>1}
+  val short=entries.filter{it.text("pass").codePointCount(0,it.text("pass").length)<12}
+  LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
+   item{Text(if(readOnly)"离线只读，连接后即可修改" else "仅在本机检查，点按记录即可修改。",color=subdued,fontSize=14.sp)}
+   listOf("重复使用" to reused,"少于 12 个字符" to short).forEach{(title,rows)->
+    item{Text(title+" · "+rows.size+" 条",fontWeight=FontWeight.Bold,modifier=Modifier.padding(vertical=8.dp))}
+    items(rows){r->Panel{
+     Row(Modifier.fillMaxWidth().clickable(enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(r.toString())}.padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+      Mark(r,38)
+      Column(Modifier.weight(1f)){Text(r.displayTitle(revealed));Text(if(revealed)r.text("user") else "••••••",color=subdued,fontSize=14.sp)}
+      Glyph("Pencil",17,accent,"修改")
+     }
+    }}
+   }
   }
+ }
+ @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
   var timeout by remember{mutableStateOf(false)}
   var log by remember{mutableStateOf(false)}
   if(timeout)AlertDialog(onDismissRequest={timeout=false},title={Text("自动锁定")},text={
@@ -726,23 +753,23 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("KeyRound","系统自动填充",0xff347ef6){runCatching{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,Uri.parse("package:"+packageName)))}.onFailure{message="请在系统设置中选择密码集"}}
    }
    Panel{
-    Option("ShieldCheck","安全检查",0xff347ef6){review=true}
+    Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
     DividerLine(60);Option("Archive","导出加密备份",0xff5557cf){
      if(busy)message="正在同步，请稍后重试" else{
       exportBytes=box!!.toString().toByteArray()
       runCatching{exportBackup.launch("密码集-加密备份-"+System.currentTimeMillis()+".json")}.onFailure{exportBytes=null;message="请先安装文件管理器"}
      }
     }
-    DividerLine(60);Option("Trash2","回收站  ·  $deleted",0xff64748b,trash)
+    DividerLine(60);Option("Trash2","回收站  ·  $deleted",0xff64748b){open("回收站")}
     DividerLine(60);Option("History","本机活动",0xff079884){log=true}
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.2",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.0.3",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
-  val u=site(r.text("link"))
+  val u=destination(r)
   Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
    Mark(r,76)
    Text(r.displayTitle(revealed),fontSize=23.sp,fontWeight=FontWeight.Bold)
@@ -750,7 +777,7 @@ open class Main:ComponentActivity(){
     if(!readOnly)IconButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("fav",!r.optBoolean("fav")))},modifier=Modifier.background(surfaceColor,CircleShape)){
      if(r.optBoolean("fav"))Icon(Icons.Default.Star,"取消收藏",tint=Color(0xffffab28)) else Glyph("Star",21,Color(0xffec9a17),"收藏")
     }
-    if(u!=null)Round("Globe","打开网站"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}}
+    if(u!=null)TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}.onFailure{message="没有可用的浏览器"}}){Glyph("ArrowUpRight",17,accent);Text(" 打开网站")}
     if(r.text("pass")!="")Round("Copy","复制密码"){copy(r.text("pass"))}
    }
    if(recipient().isNotEmpty())Button(onClick={fill(r.text("user"),r.text("pass"))}){Text("填入 "+recipient())}

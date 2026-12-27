@@ -47,7 +47,7 @@ s=p.read_text().replace('  setContent{','''  box=JSONObject(assets.open("sample.
   check(otp("otpauth://totp/test?secret=JBSWY3DPEHPK3PXP&digits=7",0).isEmpty())
   check(site("example.com")?.scheme=="https")
   check(site("https://user:pass@example.com")==null)
-  revealed=intent.getStringExtra("shot") in listOf("1","detail")
+  check(destination(JSONObject().put("platform","192.0.2.9：18787"))?.port==18787)
   key=k;db=data;''')
 # Only the isolated sample build permits screenshots.
 s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
@@ -79,7 +79,7 @@ for i in 0 1 2 3 detail edit gate unlock;do
   adb shell uiautomator dump /sdcard/ui.xml
   adb exec-out cat /sdcard/ui.xml > page.xml
   grep -q Apple page.xml
-  ! grep -q hello@example.com page.xml || exit 1
+  grep -q hello@example.com page.xml
   adb shell settings put secure show_ime_with_hard_keyboard 1
   python3 - <<'PY'
 import re,subprocess,xml.etree.ElementTree as ET,time,os
@@ -92,10 +92,25 @@ def dump():
  subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],check=True)
  with open("page.xml","wb") as out:subprocess.run(["adb","exec-out","cat","/sdcard/ui.xml"],stdout=out,check=True)
  return open("page.xml").read()
+hit("隐藏全部")
+assert "hello@example.com" not in dump()
 hit("显示全部")
 assert "hello@example.com" in dump()
 hit("设置")
 assert "自动锁定" in dump()
+hit("安全检查")
+assert "重复使用" in dump()
+hit("Apple")
+assert "编辑记录" in dump()
+hit("返回")
+assert "安全检查" in dump()
+hit("返回")
+assert "自动锁定" in dump()
+hit("回收站  ·  0")
+assert "回收站为空" in dump()
+hit("返回")
+assert "自动锁定" in dump()
+print("REVIEW_EDIT_AND_RECYCLE_OK")
 hit("隐藏全部")
 assert "nas.example.com" not in dump()
 hit("密码")
