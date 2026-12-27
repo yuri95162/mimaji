@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -116,4 +117,54 @@ func TestSnapshotRetentionAndRestart(t *testing.T) {
 	if err != nil || previous != code || !bytes.Equal(buf, sampleBox(13)) || requestVault(c, "GET", nil, "").Code != 401 {
 		t.Fatal("unexpected restart state")
 	}
+}
+
+type fakeTransport func(*http.Request) (*http.Response, error)
+
+func (f fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func TestMailCode(t *testing.T) {
+	c := testSession(t)
+	t.Setenv("MIMAJI_MAIL_DOMAIN", "example.org")
+	old := mailClient.Transport
+	defer func() { mailClient.Transport = old }()
+	status := 200
+	calls := 0
+	mailClient.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Host != "mail.example.org" || r.URL.Scheme != "https" || r.Header.Get("Cookie") != "" || r.URL.Query().Get("e") != "a+b@sub.example.org" {
+			t.Fatal("bad upstream")
+		}
+		if r.URL.Path == "/api/mail" && r.URL.Query().Get("id") != "a&b" {
+			t.Fatal("id")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewBufferString(`{"ok":true,"items":[]}`))}, nil
+	})
+	check := func(method, path string, auth bool, want int) {
+		r := httptest.NewRequest(method, "/api/mailcode"+path, nil)
+		r.Header.Set("X-Mimaji", "1")
+		if auth {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != want {
+			t.Fatalf("status %d want %d", w.Code, want)
+		}
+	}
+	q := "?e=a%2Bb@sub.example.org"
+	check("GET", q, false, 401)
+	check("POST", q, true, 405)
+	check("GET", "?e=a@badexample.org", true, 400)
+	check("GET", "/detail"+q, true, 400)
+	if calls != 0 {
+		t.Fatal("unexpected upstream")
+	}
+	check("GET", q, true, 200)
+	check("GET", "/detail"+q+"&id=a%26b", true, 200)
+	status = 429
+	check("GET", q, true, 429)
+	status = 502
+	check("GET", q, true, 502)
+	t.Setenv("MIMAJI_MAIL_DOMAIN", "")
+	check("GET", q, true, 503)
 }

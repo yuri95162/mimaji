@@ -16,7 +16,7 @@ function subset(m) {
       : !d.trash &&
         (m === 'all' ||
           (m === 'fav' && d.fav) ||
-          (m === 'otp' && d.totp) ||
+          (m === 'otp' && (d.totp || mailBox(d))) ||
           (m === 'risk' && (issues(d, []).length || counts.get(d.pass) > 1)) ||
           m === 'g:' + d.group ||
           m === 't:' + d.kind),
@@ -135,7 +135,7 @@ function drawList() {
       : list
           .map(
             (d) =>
-              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(label(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
+              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(label(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && d.totp && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
           )
           .join('') ||
         (mobile.matches
@@ -194,6 +194,7 @@ function detail() {
   scroll.innerHTML = `<div class="detailwrap">
  <div class="hero">${tile(d)}<h2>${esc(label(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
  ${creds ? '<div class="card">' + creds + '</div>' : ''}
+ ${mailBox(d) && !d.trash ? action('mailCode','获取邮件验证码','secondary wide','Envelope',d.uid) : ''}
  ${d.totp ? `<div class="card"><div class="field otp"><div class="grow"><small>动态验证码</small><b ${isHidden() ? '' : 'data-code="' + d.uid + '"'}>${isHidden() ? '••• •••' : '—'}</b></div><i class="ring"></i>${btn('code', 'Copy', '复制验证码')}</div></div>` : ''}
  ${extras ? '<div class="card">' + extras + '</div>' : ''}
  ${extraNote ? '<div class="card note">' + extraNote + '</div>' : ''}
@@ -238,6 +239,7 @@ async function tick() {
   }
 }
 function go(m) {
+  stopMail();
   const keepQuery = mobile.matches && tabCode(mode) === 'home' && tabCode(m) === 'home';
   mode = m;
   selected = '';
@@ -263,7 +265,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.0.9</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.0</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',

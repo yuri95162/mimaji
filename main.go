@@ -13,8 +13,10 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -137,7 +139,12 @@ func api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mu.Lock()
-	defer mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			mu.Unlock()
+		}
+	}()
 	now := time.Now()
 	for s, t := range sessions {
 		if !now.Before(t) {
@@ -174,6 +181,12 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, ok := sessions[sid]; !ok {
 		fail(401)
+		return
+	}
+	if r.URL.Path == "/api/mailcode" || r.URL.Path == "/api/mailcode/detail" {
+		locked = false
+		mu.Unlock()
+		serveMailCode(w, r)
 		return
 	}
 	if r.URL.Path == "/api/logout" && r.Method == "POST" {
@@ -264,9 +277,72 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.0.9", s.Addr)
+	log.Println("Mimaji 1.1.0", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
 	log.Fatal(s.ListenAndServe())
+}
+
+var mailClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var domainPattern = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+var localPattern = regexp.MustCompile("^[a-z0-9_+.'%-]{1,64}$")
+
+func serveMailCode(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	fail := func(status int) { w.WriteHeader(status); io.WriteString(w, `{"ok":false}`) }
+	if r.Method != "GET" {
+		w.Header().Set("Allow", "GET")
+		fail(405)
+		return
+	}
+	root := strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))
+	if !domainPattern.MatchString(root) || len(root) > 248 {
+		fail(503)
+		return
+	}
+	e := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("e")))
+	local, domain, _ := strings.Cut(e, "@")
+	if len(e) > 254 || !localPattern.MatchString(local) || !domainPattern.MatchString(domain) || (domain != root && !strings.HasSuffix(domain, "."+root)) {
+		fail(400)
+		return
+	}
+	q := url.Values{"e": {e}}
+	path := "/api/code"
+	if r.URL.Path == "/api/mailcode/detail" {
+		path = "/api/mail"
+		id := r.URL.Query().Get("id")
+		if strings.TrimSpace(id) == "" || len(id) > 512 {
+			fail(400)
+			return
+		}
+		q.Set("id", id)
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "GET", "https://mail."+root+path+"?"+q.Encode(), nil)
+	if err != nil {
+		fail(400)
+		return
+	}
+	resp, err := mailClient.Do(req)
+	if err != nil {
+		fail(502)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		if resp.StatusCode >= 400 && resp.StatusCode <= 599 {
+			fail(resp.StatusCode)
+		} else {
+			fail(502)
+		}
+		return
+	}
+	const limit = 512 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || len(data) > limit || !json.Valid(data) {
+		fail(502)
+		return
+	}
+	w.Write(data)
 }

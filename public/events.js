@@ -40,6 +40,7 @@ function edit(d = empty(), isNew = false) {
       '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
       input('newGroup', '新分组名称', '', '例如 家庭、工作') +
       '</div>' +
+      input('mailBoxInput', '取码邮箱', mailBox(d), '可选，接收邮件验证码', 'email') +
       input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
       `<label class="input"><span>备注</span><textarea id="note" rows="3" placeholder="添加备注">${esc(d.note)}</textarea></label>` +
       '<details ' +
@@ -62,7 +63,7 @@ function edit(d = empty(), isNew = false) {
       ) +
       '</div>' +
       '<div id="customs">' +
-      d.fields.map(custom).join('') +
+      d.fields.filter(f=>f.name !== '取码邮箱').map(custom).join('') +
       '</div>' +
       action('addField', '自定义字段', 'quiet', 'Plus') +
       '</details>' +
@@ -117,6 +118,9 @@ function edit(d = empty(), isNew = false) {
         r.fields.every((f) => f.name && f.value),
         '请补全自定义字段或移除空项',
       );
+      const address = val('mailBoxInput').trim();
+      need(!r.fields.some(f=>f.name==='取码邮箱'), '请使用上方的取码邮箱栏');
+      if (address) r.fields.push({name:'取码邮箱',value:address,secret:false});
       if (d.pass && d.pass !== r.pass)
         r.history = [{ name: date(now()) + ' 替换', value: d.pass, secret: true }, ...d.history].slice(
           0,
@@ -223,6 +227,9 @@ async function run(a, v, b) {
   const patch = (p, msg, after) =>
     commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p } : x)) }, msg, after);
   switch (a) {
+    case 'mailCode': return openMail(db.rows.find(x=>x.uid===v));
+    case 'copyMail': return currentMail?.copy?.();
+    case 'mailDetail': currentMail?.detail?.(b); return;
     case 'showEventLog': return showEventLog();
     case 'clearLog': eventLog = []; localStorage.removeItem('mimaji-event-log'); dismiss(); return toast('日志已清空');
     case 'clearLegacyInfo': {

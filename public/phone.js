@@ -121,11 +121,13 @@ function phoneRecord(d) {
       esc(isHidden() ? '••••••••' : sub(d)) +
       '</small></span></button>'
     );
-  let isCode = mode === 'otp',
+  let isCode = mode === 'otp' && !!d.totp,
     star = d.fav ? '<i class="star">' + I('Star', 12) + '</i>' : '';
   let txt = d.kind === '生成的密码' ? stampTime(d.changed) + ' · ' + d.pass.length + ' 位' : sub(d);
   let right = d.trash
     ? ''
+    : mode === 'otp' && mailBox(d)
+      ? btn('mailCode','Envelope','获取邮件验证码','ib quick',d.uid)
     : isCode
       ? btn('fastcode', 'Copy', '复制验证码', 'ib quick', d.uid)
       : d.pass
