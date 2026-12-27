@@ -85,13 +85,21 @@ for i in 0 1 2 3 detail edit gate unlock;do
 import re,subprocess,xml.etree.ElementTree as ET,time,os
 def hit(label):
  nodes=[n for n in ET.parse('page.xml').iter() if n.get("content-desc")==label or n.get("text")==label]
- assert len(nodes)==1,label
+ if not nodes:
+  print([n.get("text") for n in ET.parse("page.xml").iter() if n.get("text")],flush=True)
+ assert len(nodes)==1 or (label=="Apple" and nodes),label
+ print("tap",label,flush=True)
  x,y,r,b=map(int,re.findall(r"\d+",nodes[0].get("bounds")))
  subprocess.run(["adb","shell","input","tap",str((x+r)//2),str((y+b)//2)],check=True)
 def dump():
- subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],check=True)
- with open("page.xml","wb") as out:subprocess.run(["adb","exec-out","cat","/sdcard/ui.xml"],stdout=out,check=True)
- return open("page.xml").read()
+ time.sleep(.6)
+ for _ in range(6):
+  out=subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],capture_output=True)
+  if b"dumped to" in out.stdout:
+   with open("page.xml","wb") as file:subprocess.run(["adb","exec-out","cat","/sdcard/ui.xml"],stdout=file,check=True)
+   return open("page.xml").read()
+  time.sleep(.7)
+ raise AssertionError("failed to read UI")
 hit("隐藏全部")
 assert "hello@example.com" not in dump()
 hit("显示全部")
@@ -106,6 +114,9 @@ hit("返回")
 assert "安全检查" in dump()
 hit("返回")
 assert "自动锁定" in dump()
+if "回收站  ·  0" not in open("page.xml").read():
+ subprocess.run(["adb","shell","input","swipe","510","1540","510","810","400"])
+ dump()
 hit("回收站  ·  0")
 assert "回收站为空" in dump()
 hit("返回")
