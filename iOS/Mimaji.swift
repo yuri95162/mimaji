@@ -56,7 +56,7 @@ struct Gate:View{
      }.frame(maxWidth:420).padding(20).frame(maxWidth:.infinity,minHeight:geo.size.height)
     }.scrollDismissesKeyboard(.interactively)
    }.frame(width:geo.size.width,height:geo.size.height).clipped()
-  }.onChange(of:phase){p in if p == .background{code="";password="";visible=false}}
+  }.onAppear{if v.manage{v.manage=false;name=serverName;address=v.host;editing=true}}.onChange(of:phase){p in if p == .background{code="";password="";visible=false}}
   .confirmationDialog("切换后清除本机旧服务缓存与快捷解锁，NAS 数据保留",isPresented:$confirm){
    Button("切换服务",role:.destructive){connect()}
   }

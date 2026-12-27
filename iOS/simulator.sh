@@ -41,6 +41,8 @@ Path("Audit.swift").write_text(s[:start]+'''
     precondition(site("https://user:pass@example.com")==nil)
     store.shown=shot=="1" || shot=="detail"
     if shot=="0"{
+     let generated=randomPass(25)
+     precondition(generated.count==25 && generated.contains(where:{$0.isNumber}) && generated.contains(where:{$0.isUppercase}) && generated.contains(where:{!$0.isLetter && !$0.isNumber}))
      store.checkpoint(list[0],tag:"demo")
      precondition(store.resumeDraft()?.row.identity=="0")
      store.pending=nil
@@ -68,7 +70,7 @@ for n in {1..50}; do
  if plutil -p "$data/Library/Preferences/cn.mimaji.audit.plist" 2>/dev/null | grep -q SIM_OK; then
   echo SIM_OK
   mkdir -p "$RUNNER_TEMP/shots"
-  for shot in 0 1 unlock gate detail edit 2 3; do
+  for shot in 0 3 2 1 detail edit unlock gate; do
     if [ "$shot" != 0 ]; then
      export SIMCTL_CHILD_SHOT=$shot
      xcrun simctl launch --terminate-running-process "$target" cn.mimaji.audit -AppleLanguages "(zh-Hans)"

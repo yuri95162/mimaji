@@ -78,6 +78,8 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  private var key=Data()
  private var generation=0
  private let session=URLSession(configuration:.default,delegate:NoRedirect(),delegateQueue:nil)
+ var manage=false
+ @Published var writing=false
  @Published var shown=false
  @Published var events=[String]()
  @Published var lastSync:Date?
@@ -190,6 +192,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func enable()throws{guard open else{return};try Quick.enable(key)}
  func save(_ obj:Row,base:String,newKey:Data?=nil,newSalt:Data?=nil)async throws{
   guard open,online,let old=snapshot,old.tag==base,obj["rows"] is [Row] else{throw Issue("请重新同步后再保存")}
+  writing=true;defer{writing=false}
   var source=old.box
   if let salt=newSalt{source.salt=salt}
   let g=generation
