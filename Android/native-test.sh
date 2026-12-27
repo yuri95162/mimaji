@@ -25,7 +25,11 @@ cp "$GITHUB_WORKSPACE/iOS/sample.json" src/main/assets/
 python3 - <<'PY'
 from pathlib import Path
 p=Path('src/main/java/Main.kt')
-s=p.read_text().replace('  setContent{','''  box=JSONObject(assets.open("sample.json").bufferedReader().use{it.readText()})
+s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synthetic"))
+  check(Device(this,host).restoreSession()=="sid=synthetic")
+  check(Device(this,"https://other.invalid").restoreSession()==null)
+  device.clearSession()
+  box=JSONObject(assets.open("sample.json").bufferedReader().use{it.readText()})
   host="https://nas.example.com";readOnly=false;quick=false
   when(intent.getStringExtra("shot")){
     "gate"->{host="";box=null}

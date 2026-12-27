@@ -176,7 +176,7 @@ open class Main:ComponentActivity(){
   host=prefs.getString("origin","").orEmpty()
   if(host=="https://setup.invalid")host=""
   device=Device(this,host);quick=host.isNotEmpty()&&device.enabled()
-  if(host.isNotEmpty()){cache();runJob{sync()}}
+  if(host.isNotEmpty()){cache();runJob{session=withContext(Dispatchers.IO){device.restoreSession()};sync()}}
   setContent{
    MaterialTheme(colorScheme=if(isSystemInDarkTheme())darkColorScheme(primary=Color(0xff96beff)) else lightColorScheme(primary=Color(0xff1865d7),background=Color(0xffeff4fc))){
     androidx.compose.runtime.key(epoch){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
@@ -252,7 +252,10 @@ open class Main:ComponentActivity(){
  }
  private suspend fun sync(code:String?=null){
   try{
-   if(code!=null)session=request("/api/connect",code.trim()).cookie
+   if(code!=null){
+    session=request("/api/connect",code.trim()).cookie
+    if(!withContext(Dispatchers.IO){device.saveSession(session)})message="本机未能记住设备授权"
+   }
    val r=request("/api/vault")
    check(!r.tag.isNullOrBlank()){"请先在网页创建密码库"}
    if(r.body.isEmpty() && box!=null && tag.isNotEmpty() && tag==r.tag){
@@ -268,7 +271,7 @@ open class Main:ComponentActivity(){
    box=next;tag=r.tag;readOnly=false;needCode=false;event("同步完成")
   }catch(e:Exception){
    if(e is CancellationException)throw e
-   readOnly=true;needCode=e.message=="请验证设备访问码";throw e
+   readOnly=true;needCode=e.message=="请验证设备访问码";if(needCode){session=null;device.clearSession()};throw e
   }
  }
  private fun unlock(pass:String,raw:ByteArray?=null)=runJob{
@@ -453,7 +456,7 @@ open class Main:ComponentActivity(){
      val target=u.toString()
      check(request("/healthz",server=target).body.trim()=="ok"){"服务地址不正确"}
      if(target!=host){
-      pending=null;events.clear();device.forget();device.clearCache();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
+      pending=null;events.clear();device.forget();device.clearCache();device.clearSession();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
       prefs.edit().putString("origin",host).apply()
      }
      prefs.edit().putString("serverName",alias.trim()).apply()
@@ -481,7 +484,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.0.4",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.0.5",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -525,12 +528,12 @@ open class Main:ComponentActivity(){
   val focus=androidx.compose.ui.platform.LocalFocusManager.current
   var symbols by remember{mutableStateOf(true)}
   var alphabetical by remember{mutableStateOf(false)}
-  var menu by remember{mutableStateOf(false)}
+
   fun roll(){generated=password(size,symbols)}
   val filtered=remember(data,filter,query,tab,alphabetical){
     all.filter{r->
        (r.optLong("trash")>0)==(tab==0&&filter=="回收站") && when(tab){
-        1->r.text("totp").isNotBlank()
+        1->r.text("totp").isNotBlank()||mailbox(r).isNotBlank()
         2->r.text("kind")=="生成的密码"
         else->(filter=="全部"||filter=="回收站"||filter=="收藏"&&r.optBoolean("fav")||r.text("group")==filter)&&listOf("name","platform","user","link","group","tags").any{r.text(it).contains(query,true)}
        }
@@ -577,15 +580,7 @@ open class Main:ComponentActivity(){
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(current!=null&&edit==null)Round("Pencil","编辑",enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(current.toString())}
      if(tab==0&&!inner){
-      Box{
-       Round("Ellipsis","更多"){menu=true}
-       DropdownMenu(menu,{menu=false}){
-        DropdownMenuItem(text={Text(if(alphabetical)"恢复原顺序" else "按名称排序")},onClick={alphabetical=!alphabetical;menu=false},leadingIcon={Glyph("ArrowUpDown")})
-        DropdownMenuItem(text={Text("回收站")},onClick={filter="回收站";query="";menu=false},leadingIcon={Glyph("Trash2")})
-        DropdownMenuItem(text={Text("立即同步")},onClick={menu=false;runJob{sync()}},leadingIcon={Glyph("RefreshCw")})
-        DropdownMenuItem(text={Text("立即锁定")},onClick={lock()},leadingIcon={Glyph("Lock")})
-       }
-      }
+      Round("ArrowUpDown",if(alphabetical)"恢复原顺序" else "按名称排序"){alphabetical=!alphabetical;message=if(alphabetical)"已按名称排序" else "已恢复原顺序"}
       if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
      }
 
@@ -707,8 +702,73 @@ open class Main:ComponentActivity(){
  }
  @Composable private fun DividerLine(left:Int=0){HorizontalDivider(Modifier.padding(start=left.dp),thickness=.6.dp,color=subdued.copy(.15f))}
  @Composable private fun SectionLabel(s:String){Text(s,Modifier.padding(start=6.dp,bottom=10.dp),color=subdued,fontSize=14.sp,fontWeight=FontWeight.SemiBold)}
+ private fun mailbox(r:JSONObject):String{
+  val a=r.optJSONArray("fields")?:return ""
+  for(i in 0 until a.length()){
+   val f=a.optJSONObject(i)?:continue
+   if(f.text("name")=="取码邮箱")return f.text("value")
+  }
+  return ""
+ }
+ @Composable private fun MailButton(address:String){
+  var open by remember(address){mutableStateOf(false)}
+  TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text("获取邮件验证码")}
+  if(!open)return
+  var hit by remember{mutableStateOf<JSONObject?>(null)}
+  var status by remember{mutableStateOf("正在确认已有邮件…")}
+  var detail by remember{mutableStateOf(false)}
+  var body by remember{mutableStateOf("")}
+  LaunchedEffect(address,detail){
+   suspend fun fetch(id:String?=null):JSONObject{
+    val path="/api/mailcode"+(if(id==null)"" else "/detail")+"?e="+Uri.encode(address.trim())+(if(id==null)"" else "&id="+Uri.encode(id))
+    val j=JSONObject(request(path).body)
+    check(j.optBoolean("ok")){"邮件服务不可用"}
+    return j
+   }
+   try{
+    if(detail){
+     val j=fetch(hit!!.optString("id"))
+     val m=j.optJSONObject("item")?:j.optJSONObject("mail")?:j
+     body=listOf("text","body","content","html").map{m.text(it)}.firstOrNull{it.isNotBlank()}?:"无正文"
+    }else{
+     val seen=mutableSetOf<String>()
+     withTimeoutOrNull(180000L){
+      var initial=true
+      while(hit==null){
+       val a=fetch().getJSONArray("items")
+       for(i in 0 until a.length()){
+        val m=a.getJSONObject(i)
+        if(!m.isNull("id")&&seen.add(m.optString("id"))&&!initial&&!m.isNull("code")&&m.optString("code").isNotBlank()){hit=m;break}
+       }
+       initial=false
+       if(hit==null){status="请发送验证码，正在等待新邮件…";delay(5000)}
+      }
+      status="已收到验证码"
+     }?:run{status="3 分钟内未收到验证码"}
+    }
+   }catch(e:CancellationException){throw e}catch(e:Exception){status=e.message?:"取码失败"}
+  }
+  AlertDialog(onDismissRequest={open=false},title={Text("邮件验证码")},text={
+   Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    if(revealed)Text(address)
+    Text(status)
+    hit?.let{m->
+     Text(if(revealed)m.optString("code") else "••••••",fontSize=28.sp,fontWeight=FontWeight.Bold)
+     TextButton(onClick={copy(m.optString("code"));status="已复制"}){Text("复制验证码")}
+     if(revealed){
+      for(k in listOf("subject","from","date"))Text(m.optString(k))
+      TextButton(enabled=!detail,onClick={detail=true}){Text("邮件详情")}
+      Text(body)
+     }
+    }
+   }
+  },confirmButton={TextButton(onClick={open=false}){Text("关闭")}})
+ }
  @Composable private fun Otp(r:JSONObject,tick:Long){
+  val address=mailbox(r)
+  if(address.isNotBlank())MailButton(address)
   val secret=r.text("totp")
+  if(secret.isBlank())return
   val code=otp(secret,tick)
   val period=runCatching{Uri.parse(secret).getQueryParameter("period")?.toInt()}.getOrNull()?.coerceAtLeast(1)?:30
   val left=period-(tick/1000%period).toInt()
@@ -780,14 +840,14 @@ open class Main:ComponentActivity(){
     Row(verticalAlignment=Alignment.CenterVertically){
      Text("$total 条记录",Modifier.weight(1f),color=Color.White)
      TextButton(enabled=!busy,onClick={runJob{sync();message="同步完成"}},modifier=Modifier.background(Color.White.copy(.16f),CircleShape)){
-      Glyph("RefreshCw",16,Color.White);Text(" 立即同步",color=Color.White)
+      Glyph("RefreshCw",16,Color.White);Text(if(busy)" 同步中…" else " 立即同步",color=Color.White)
      }
     }
    }
    Panel{
     Option("Clock","自动锁定  ·  "+(db?.optInt("timeout",5)?:5)+" 分钟",0xffe28a23){if(readOnly)message="连接服务器后可修改" else timeout=true}
     DividerLine(60)
-    Option("Fingerprint",if(quick)"关闭生物识别" else "启用生物识别",0xff6c60ed){if(quick){device.forget();quick=false}else{token=UUID.randomUUID().toString();device.verify(enc(key!!),token)}}
+    Option("Fingerprint",if(quick)"关闭生物识别" else "启用生物识别",0xff6c60ed){if(quick){device.forget();quick=false;message="已关闭生物识别";event("关闭生物识别")}else{token=UUID.randomUUID().toString();device.verify(enc(key!!),token)}}
     DividerLine(60);Option("KeyRound","系统自动填充",0xff347ef6){runCatching{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,Uri.parse("package:"+packageName)))}.onFailure{message="请在系统设置中选择密码集"}}
    }
    Panel{
@@ -803,7 +863,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.4",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.0.5",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
@@ -815,18 +875,18 @@ open class Main:ComponentActivity(){
     if(!readOnly)IconButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("fav",!r.optBoolean("fav")))},modifier=Modifier.background(surfaceColor,CircleShape)){
      if(r.optBoolean("fav"))Icon(Icons.Default.Star,"取消收藏",tint=Color(0xffffab28)) else Glyph("Star",21,Color(0xffec9a17),"收藏")
     }
-    if(u!=null)TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}.onFailure{message="没有可用的浏览器"}}){Glyph("ArrowRight",17,accent);Text(" 打开网站")}
+
     if(r.text("pass")!="")Round("Copy","复制密码"){copy(r.text("pass"))}
    }
    if(recipient().isNotEmpty())Button(onClick={fill(r.text("user"),r.text("pass"))}){Text("填入 "+recipient())}
    Panel{
-    val active=fields.filter{(k,_)->k!="platform"&&k!="totp"&&r.text(k).isNotEmpty()}
+    val active=fields.filter{(k,_)->k!="platform"&&k!="totp"&&(r.text(k).isNotEmpty()||(k=="link"&&u!=null))}
     for((k,t) in active){
      if(k!=active.keys.first())DividerLine(16)
-     Value(t,r.text(k),k=="pass"||k=="totp")
+     Value(t,r.text(k).ifEmpty{u.toString()},k=="pass",if(k=="link")u else null)
     }
    }
-   if(r.text("totp")!="")Panel{Otp(r,tick)}
+   if(r.text("totp")!=""||mailbox(r).isNotBlank())Panel{Otp(r,tick)}
    for(k in listOf("fields","refs","history")){
     val a=r.optJSONArray(k)?:continue
     if(a.length()>0)Panel{for(i in 0 until a.length()){val f=a.optJSONObject(i)?:continue;Value(f.text("name"),f.text("value"),true)}}
@@ -834,9 +894,10 @@ open class Main:ComponentActivity(){
    if(!readOnly)TextButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("trash",if(r.optLong("trash")==0L)System.currentTimeMillis() else 0L)){selected=""}},modifier=Modifier.fillMaxWidth().background(surfaceColor,RoundedCornerShape(18.dp))){Text(if(r.optLong("trash")==0L)"移入回收站" else "恢复",color=MaterialTheme.colorScheme.error)}
   }
  }
- @Composable private fun Value(title:String,value:String,secret:Boolean){
+ @Composable private fun Value(title:String,value:String,secret:Boolean,u:Uri?=null){
   Row(Modifier.fillMaxWidth().clickable{copy(value)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,color=subdued,fontSize=13.sp);Text(if(!revealed)"••••••••••••" else value)}
+   if(u!=null)IconButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}.onFailure{message="没有可用的浏览器"}}){Glyph("ArrowRight",19,accent,"打开网站")}
    Glyph("Copy",19,subdued,"复制")
   }
  }
@@ -856,6 +917,15 @@ open class Main:ComponentActivity(){
      }
     }
    }
+   Panel{Input("取码邮箱",mailbox(item),!revealed){value->
+    if(!busy){
+     val a=item.optJSONArray("fields")?:JSONArray()
+     val next=JSONArray()
+     for(i in 0 until a.length())if(a.optJSONObject(i)?.text("name")!="取码邮箱")next.put(a.get(i))
+     if(value.isNotEmpty())next.put(JSONObject().put("name","取码邮箱").put("value",value).put("secret",false))
+     item=JSONObject(item.toString()).put("fields",next);checkpoint(item)
+    }
+   }}
    Button(enabled=!busy&&item.title()!="未命名",onClick={save(item,editTag)},modifier=Modifier.fillMaxWidth().height(52.dp)){Text("保存修改")}
   }
  }
