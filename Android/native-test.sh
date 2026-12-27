@@ -42,6 +42,9 @@ s=p.read_text().replace('  setContent{','''  box=JSONObject(assets.open("sample.
   if(intent.getStringExtra("shot")=="detail")selected=arr.getJSONObject(0).text("uid")
   if(intent.getStringExtra("shot")=="edit")editing=arr.getJSONObject(0)
   check(site("192.0.2.2:1234")?.scheme=="http")
+  val testPassword=password(24)
+  check(testPassword.length==24 && testPassword.any{it.isDigit()} && testPassword.any{!it.isLetterOrDigit()} && testPassword.any{it.isUpperCase()} && testPassword.any{it.isLowerCase()})
+  check(otp("otpauth://totp/test?secret=JBSWY3DPEHPK3PXP&digits=7",0).isEmpty())
   check(site("example.com")?.scheme=="https")
   check(site("https://user:pass@example.com")==null)
   revealed=intent.getStringExtra("shot") in listOf("1","detail")
@@ -74,7 +77,30 @@ for i in 0 1 2 3 detail edit gate unlock;do
   timeout 10 adb logcat -d -s MMJ:I AndroidRuntime:E | tee result.log
   grep -q DECRYPT_OK result.log
   adb shell uiautomator dump /sdcard/ui.xml
-  adb exec-out cat /sdcard/ui.xml | grep -q Apple
+  adb exec-out cat /sdcard/ui.xml > page.xml
+  grep -q Apple page.xml
+  ! grep -q hello@example.com page.xml || exit 1
+  python3 - <<'PY'
+import re,subprocess,xml.etree.ElementTree as ET
+def hit(label):
+ nodes=[n for n in ET.parse('page.xml').iter() if n.get("content-desc")==label or n.get("text")==label]
+ assert len(nodes)==1,label
+ x,y,r,b=map(int,re.findall(r"\d+",nodes[0].get("bounds")))
+ subprocess.run(["adb","shell","input","tap",str((x+r)//2),str((y+b)//2)],check=True)
+def dump():
+ subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],check=True)
+ with open("page.xml","wb") as out:subprocess.run(["adb","exec-out","cat","/sdcard/ui.xml"],stdout=out,check=True)
+ return open("page.xml").read()
+hit("显示全部")
+assert "hello@example.com" in dump()
+hit("设置")
+assert "自动锁定" in dump()
+hit("隐藏全部")
+assert "nas.example.com" not in dump()
+hit("密码")
+assert "hello@example.com" not in dump()
+print("PRIVACY_AND_SETTINGS_OK")
+PY
  fi
 done
 echo COMPOSE_OK
