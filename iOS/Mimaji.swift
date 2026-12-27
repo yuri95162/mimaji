@@ -52,7 +52,7 @@ struct Gate:View{
       }
       .disabled(v.busy).padding(22).padding(.vertical,12)
       .panel(30)
-      Text("密码集   ·   iOS 2.0.5").font(.caption).foregroundStyle(.secondary)
+      Text("密码集   ·   iOS 2.0.6").font(.caption).foregroundStyle(.secondary)
      }.frame(maxWidth:420).padding(20).frame(maxWidth:.infinity,minHeight:geo.size.height)
     }.scrollDismissesKeyboard(.interactively)
    }.frame(width:geo.size.width,height:geo.size.height).clipped()

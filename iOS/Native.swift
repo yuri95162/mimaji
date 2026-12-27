@@ -385,6 +385,7 @@ struct NativeLibrary:View {
  }
  var codes:some View{
   LazyVStack(spacing:14){
+   MailButton(address:"").padding(12).panel()
    if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加取码邮箱或验证码密钥，就能在这里查看动态口令。")}
    ForEach(rows,id:\.identity){r in
     VStack(spacing:0){
@@ -756,68 +757,88 @@ struct MailButton:View{
  let address:String
  @State private var active=false
  var body:some View{
-  Button{active=true}label:{Label("获取邮件验证码",systemImage:"envelope").frame(maxWidth:.infinity,minHeight:42)}
-   .sheet(isPresented:$active){MailPanel(address:address)}
+  Button{active=true}label:{Label(address.isEmpty ? "邮箱收码":"获取邮件验证码",systemImage:"envelope").frame(maxWidth:.infinity,minHeight:42)}
+   .sheet(isPresented:$active){MailPanel(address:address,input:address,query:address)}
  }
 }
 struct MailPanel:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
  let address:String
- @State private var item:Row?
- @State private var status="正在确认已有邮件…"
- @State private var bodyText=""
- @State private var detail=false
+ @State var input:String
+ @State var query:String
+ @State private var messages:[Row]=[]
+ @State private var status=""
  @State private var retry=0
+ @State private var detail=""
+ @State private var bodyText=""
+ @FocusState private var typing:Bool
  func fetch(_ id:String?=nil)async throws->Row{
   var q=URLComponents()
-  q.queryItems=[URLQueryItem(name:"e",value:address.trimmingCharacters(in:.whitespacesAndNewlines))]
+  q.queryItems=[URLQueryItem(name:"e",value:query)]
   if let id=id{q.queryItems?.append(URLQueryItem(name:"id",value:id))}
-  let query=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
-  let (data,_)=try await v.send("/api/mailcode"+(id==nil ? "":"/detail")+"?"+query)
+  let encoded=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
+  let (data,_)=try await v.send("/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded)
   try Task.checkCancellation()
-  guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool==true else{throw Issue("邮件服务不可用")}
+  guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool != false else{throw Issue("邮件服务不可用")}
   return obj
  }
+ func search(){
+  typing=false
+  query=input.trimmingCharacters(in:.whitespacesAndNewlines)
+  messages=[];detail="";status="正在查询…";retry+=1
+ }
  func poll()async{
+  guard !query.isEmpty else{return}
   do{
-   var seen=Set<String>()
-   for turn in 0..<37{
-    if turn>0{try await Task.sleep(nanoseconds:5_000_000_000)}
+   for _ in 0..<36{
     let obj=try await fetch()
-    guard let rows=obj["items"] as? [Row] else{throw Issue("邮件列表格式异常")}
-    for row in rows{
-     guard let raw=row["id"] else{continue}
-     let id=String(describing:raw)
-     if seen.insert(id).inserted && turn>0 && !row.str("code").isEmpty{item=row;status="已收到验证码";return}
-    }
-    status="请发送验证码，正在等待新邮件…"
+    guard let rows=(obj["items"] ?? obj["mails"]) as? [Row] else{throw Issue("邮件列表格式异常")}
+    messages=rows
+    status=(rows.isEmpty ? "暂无邮件":"共 \(rows.count) 封")+" · 每 5 秒刷新"
+    try await Task.sleep(nanoseconds:5_000_000_000)
    }
+   status="自动刷新已暂停，点查询继续"
   }catch{if !Task.isCancelled{status=error.localizedDescription}}
+ }
+ @ViewBuilder func message(_ row:Row)->some View{
+  let code=(row["code"] as? NSNumber)?.stringValue ?? row.str("code")
+  let id=String(describing:row["id"] ?? "")
+  VStack(alignment:.leading,spacing:8){
+   if !code.isEmpty{
+    HStack{
+     Text(v.shown ? code:"••••••").font(.title.bold().monospacedDigit())
+     Spacer()
+     Button("复制"){UIPasteboard.general.setItems([["public.utf8-plain-text":code]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)]);status="验证码已复制"}.buttonStyle(.borderless)
+    }
+   }else{Text("未识别到验证码").foregroundStyle(.secondary)}
+   if v.shown{
+    Text(row.str("subject")).font(.headline)
+    Text(row.str("from").isEmpty ? row.str("sender"):row.str("from")).font(.subheadline)
+    Text(row.str("date").isEmpty ? row.str("time"):row.str("date")).font(.caption).foregroundStyle(.secondary)
+    if !id.isEmpty{
+     Button(detail==id ? "收起":"查看详情"){bodyText="读取中…";detail=detail==id ? "":id}.buttonStyle(.borderless)
+     if detail==id{Text(bodyText).font(.callout)}
+    }
+   }
+  }.padding(.vertical,6)
  }
  var body:some View{
   NavigationStack{
    List{
-    Text(v.shown ? address:"••••••")
-    Text(status)
-    if let row=item{
-     Text(v.shown ? row.str("code"):"••••••").font(.largeTitle.monospacedDigit())
-     Button("复制验证码"){UIPasteboard.general.setItems([["public.utf8-plain-text":row.str("code")]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)]);status="已复制"}
-     if v.shown{Text(row.str("subject"));Text(row.str("from"));Text(row.str("date"));Button("邮件详情"){detail=true};Text(bodyText)}
-    }
-    Button("重新取码"){item=nil;detail=false;bodyText="";status="正在确认已有邮件…";retry+=1}
-   }.navigationTitle("邮件验证码").navigationBarTitleDisplayMode(.inline).toolbar{Button("关闭"){close()}}
-  }.task(id:retry){
-   await withTaskGroup(of:Bool.self){group in
-    group.addTask{await poll();return false}
-    group.addTask{try? await Task.sleep(nanoseconds:180_000_000_000);return true}
-    if await group.next()==true && !Task.isCancelled{status="3 分钟内未收到验证码"}
-    group.cancelAll()
-   }
-  }.task(id:detail){
-   if detail,let raw=item?["id"]{
+    Section{
+     HStack{
+      if v.shown{TextField("邮箱前缀或完整地址",text:$input).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).onSubmit(search)}
+      else{SecureField("邮箱地址",text:$input).onSubmit(search)}
+      Button("查询",action:search).buttonStyle(.borderedProminent).disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+     }
+    }footer:{Text(status.isEmpty ? "输入邮箱即可查看最近邮件，无需保存账号。":status)}
+    if !messages.isEmpty{Section(v.shown ? query:"收件箱"){ForEach(messages.indices,id:\.self){i in message(messages[i])}}}
+   }.navigationTitle("邮箱收码").navigationBarTitleDisplayMode(.inline).toolbar{Button("关闭"){close()}}
+  }.task(id:retry){await poll()}.task(id:detail){
+   if !detail.isEmpty{
     do{
-     let result=try await fetch(String(describing:raw))
+     let result=try await fetch(detail)
      let mail=(result["item"] as? Row) ?? (result["mail"] as? Row) ?? result
      bodyText=["text","body","content","html"].map{mail.str($0)}.first{!$0.isEmpty} ?? "无正文"
     }catch{if !Task.isCancelled{bodyText=error.localizedDescription}}
