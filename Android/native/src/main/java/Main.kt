@@ -173,6 +173,11 @@ open class Main:ComponentActivity(){
    MaterialTheme(colorScheme=if(isSystemInDarkTheme())darkColorScheme(primary=Color(0xff96beff)) else lightColorScheme(primary=Color(0xff1865d7),background=Color(0xffeff4fc))){
     androidx.compose.runtime.key(epoch){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
      val dark=isSystemInDarkTheme()
+     SideEffect{
+      val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+      bars.isAppearanceLightStatusBars=!dark
+      bars.isAppearanceLightNavigationBars=!dark
+     }
      val palette=if(dark)listOf(0xff202139,0xff121923,0xff101621) else listOf(0xffdceaff,0xffeff4fd,0xfff2f5fc)
      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.map{Color(it)})).drawBehind{
       drawRect(Brush.radialGradient(listOf(Color(0x2430daff),Color.Transparent),Offset.Zero,310.dp.toPx()))
@@ -481,6 +486,20 @@ open class Main:ComponentActivity(){
   }
   val listState=rememberLazyListState()
   LaunchedEffect(tab,query,filter){listState.scrollToItem(0)}
+  val imeHeight=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+  val naming=tab==2 && edit==null && current==null && imeHeight>0
+  LaunchedEffect(naming,imeHeight){
+   // Wait for the IME inset animation, then expose the whole name and Save row.
+   if(naming){
+    delay(190)
+    val row=listState.layoutInfo.visibleItemsInfo.firstOrNull{it.key=="generator-name"}
+    if(row!=null){
+     val info=listState.layoutInfo
+     val overflow=row.offset+row.size+info.afterContentPadding-info.viewportEndOffset
+     if(overflow>0)listState.animateScrollToItem(row.index)
+    }else if(listState.layoutInfo.totalItemsCount>=3)listState.animateScrollToItem(2)
+   }
+  }
   Scaffold(containerColor=Color.Transparent,modifier=Modifier.imePadding(),bottomBar={
    if(edit==null&&current==null&&!WindowInsets.isImeVisible){
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=9.dp),contentAlignment=Alignment.Center){
@@ -542,7 +561,7 @@ open class Main:ComponentActivity(){
        Text((if(filter=="回收站")"回收站" else "密码记录")+"  "+filtered.size,Modifier.weight(1f),color=subdued,fontSize=14.sp,fontWeight=FontWeight.Medium)
        if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
       }
-      LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=14.dp)){
+      LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){
        if(tab==2){
         item{
          Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
@@ -577,7 +596,7 @@ open class Main:ComponentActivity(){
           }
          }
         }
-        item{
+        item(key="generator-name"){
          Row(Modifier.fillMaxWidth().padding(vertical=16.dp).clip(RoundedCornerShape(18.dp)).background(surfaceColor).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically){
           Box(Modifier.weight(1f)){Input("记录名称（可选）",name){if(!writing)name=it}}
           Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
