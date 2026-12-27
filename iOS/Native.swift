@@ -220,7 +220,7 @@ struct NativeLibrary:View {
  var tag:String{v.snapshot?.tag ?? ""}
  var rows:[Row]{v.entries.filter{r in
   guard r.deleted == (filter=="回收站" && tab==0) else{return false}
-  if tab==1{return !r.str("totp").isEmpty || !r.mailbox.isEmpty}
+  if tab==1{return !r.str("totp").isEmpty}
   if tab==2{return r.str("kind")=="生成的密码"}
   if !["全部","回收站"].contains(filter) && !(filter=="收藏" && r["fav"] as? Bool==true) && r.str("group") != filter{return false}
   return query.isEmpty || ["platform","name","link","user","group","tags"].contains{r.str($0).localizedCaseInsensitiveContains(query)}
@@ -383,16 +383,26 @@ struct NativeLibrary:View {
    else{records(items)}
   }
  }
+ @State private var emailMode=true
  var codes:some View{
+  VStack(spacing:18){
+   Picker("验证方式",selection:$emailMode){
+    Text("邮箱取码").tag(true)
+    Text("2FA 动态口令").tag(false)
+   }.pickerStyle(.segmented)
+   if emailMode{MailPanel(address:"",input:"",query:"")}
+   else{dynamicCodes}
+  }
+ }
+ var dynamicCodes:some View{
   LazyVStack(spacing:14){
-   MailButton(address:"").padding(12).panel()
-   if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加取码邮箱或验证码密钥，就能在这里查看动态口令。")}
+   if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加验证码密钥，即可查看动态口令。")}
    ForEach(rows,id:\.identity){r in
     VStack(spacing:0){
      rowView(r)
      Divider().padding(.horizontal,16)
      if !r.str("totp").isEmpty{CodeTile(row:r,copy:copy).padding(17)}
-     if !r.mailbox.isEmpty{MailButton(address:r.mailbox).padding(14)}
+
     }.panel()
    }
   }
@@ -758,7 +768,7 @@ struct MailButton:View{
  @State private var active=false
  var body:some View{
   Button{active=true}label:{Label(address.isEmpty ? "邮箱收码":"获取邮件验证码",systemImage:"envelope").frame(maxWidth:.infinity,minHeight:42)}
-   .sheet(isPresented:$active){MailPanel(address:address,input:address,query:address)}
+   .sheet(isPresented:$active){NavigationStack{ScrollView{MailPanel(address:address,input:address,query:address).padding()}.navigationTitle("邮箱取码").navigationBarTitleDisplayMode(.inline).toolbar{Button("关闭"){active=false}}}}
  }
 }
 struct MailPanel:View{
@@ -784,6 +794,7 @@ struct MailPanel:View{
   return obj
  }
  func search(){
+  guard !input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
   typing=false
   query=input.trimmingCharacters(in:.whitespacesAndNewlines)
   messages=[];detail="";status="正在查询…";retry+=1
@@ -807,9 +818,9 @@ struct MailPanel:View{
   VStack(alignment:.leading,spacing:8){
    if !code.isEmpty{
     HStack{
-     Text(v.shown ? code:"••••••").font(.title.bold().monospacedDigit())
+     Text(v.shown ? code:"••••••").font(.system(size:30,weight:.bold,design:.rounded).monospacedDigit()).tracking(2).foregroundStyle(Color.accentColor).minimumScaleFactor(0.65).lineLimit(1)
      Spacer()
-     Button("复制"){UIPasteboard.general.setItems([["public.utf8-plain-text":code]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)]);status="验证码已复制"}.buttonStyle(.borderless)
+     Button("复制"){UIPasteboard.general.setItems([["public.utf8-plain-text":code]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)]);status="验证码已复制"}.buttonStyle(.bordered).buttonBorderShape(.capsule)
     }
    }else{Text("未识别到验证码").foregroundStyle(.secondary)}
    if v.shown{
@@ -823,18 +834,43 @@ struct MailPanel:View{
    }
   }.padding(.vertical,6)
  }
+ var addresses:[String]{Array(Set(v.entries.filter{!$0.deleted}.map{$0.mailbox}.filter{!$0.isEmpty})).sorted()}
+ var compose:some View{
+  VStack(alignment:.leading,spacing:14){
+   HStack{
+    Image(systemName:"envelope.fill").foregroundStyle(.blue)
+    Text(query.isEmpty ? "收件邮箱":(v.shown ? query:"••••••")).font(.headline).lineLimit(1).truncationMode(.middle)
+    Spacer()
+    if !query.isEmpty{Button{input=query;search()}label:{Image(systemName:"arrow.clockwise").frame(width:36,height:32)}.accessibilityLabel("刷新")}
+   }
+   HStack(spacing:10){
+    HStack{
+     Group{
+      if v.shown{TextField("邮箱前缀或完整地址",text:$input)}
+      else{SecureField("邮箱地址",text:$input)}
+     }.keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).submitLabel(.search).onSubmit(search)
+     if !input.isEmpty{Button{input="";query="";messages=[];detail="";retry+=1;status="";typing=true}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.tertiary)}.accessibilityLabel("清空")}
+    }.padding(.horizontal,12).frame(height:48).background(.secondary.opacity(0.09),in:RoundedRectangle(cornerRadius:15))
+    Button(action:search){Text("查询").font(.headline).frame(width:68,height:48).foregroundStyle(.white).background(LinearGradient(colors:[Color.blue,Color.indigo],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))}.disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+   }
+   if v.shown && !addresses.isEmpty{
+    ScrollView(.horizontal,showsIndicators:false){HStack{ForEach(addresses,id:\.self){a in Button(a){input=a;search()}.font(.caption).buttonStyle(.bordered).buttonBorderShape(.capsule)}}}
+   }
+   Text(status.isEmpty ? "查询后每 5 秒检查一次新邮件":status).font(.footnote).foregroundStyle(.secondary)
+  }.padding(16).panel()
+ }
  var body:some View{
-  NavigationStack{
-   List{
-    Section{
-     HStack{
-      if v.shown{TextField("邮箱前缀或完整地址",text:$input).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).onSubmit(search)}
-      else{SecureField("邮箱地址",text:$input).onSubmit(search)}
-      Button("查询",action:search).buttonStyle(.borderedProminent).disabled(input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-     }
-    }footer:{Text(status.isEmpty ? "输入邮箱即可查看最近邮件，无需保存账号。":status)}
-    if !messages.isEmpty{Section(v.shown ? query:"收件箱"){ForEach(messages.indices,id:\.self){i in message(messages[i])}}}
-   }.navigationTitle("邮箱收码").navigationBarTitleDisplayMode(.inline).toolbar{Button("关闭"){close()}}
+  VStack(alignment:.leading,spacing:16){
+   compose
+   Text("收件箱").font(.headline).padding(.leading,5)
+   if messages.isEmpty{
+    VStack(spacing:12){
+     Image(systemName:"tray.fill").font(.system(size:32)).foregroundStyle(.blue.gradient).frame(width:72,height:72).background(.blue.opacity(0.09),in:Circle())
+     Text(query.isEmpty ? "查看邮件验证码":"暂无邮件").font(.headline)
+     Text(query.isEmpty ? "输入收件地址，无需添加密码记录":"收到新邮件后会显示在这里").font(.subheadline).foregroundStyle(.secondary)
+    }.frame(maxWidth:.infinity).padding(.vertical,44).panel()
+   }
+   ForEach(messages.indices,id:\.self){i in message(messages[i]).frame(maxWidth:.infinity,alignment:.leading).padding(16).panel()}
   }.task(id:retry){await poll()}.task(id:detail){
    if !detail.isEmpty{
     do{
