@@ -173,10 +173,15 @@ open class Main:ComponentActivity(){
    MaterialTheme(colorScheme=if(isSystemInDarkTheme())darkColorScheme(primary=Color(0xff96beff)) else lightColorScheme(primary=Color(0xff1865d7),background=Color(0xffeff4fc))){
     androidx.compose.runtime.key(epoch){Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
      val dark=isSystemInDarkTheme()
-     SideEffect{
-      val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
-      bars.isAppearanceLightStatusBars=!dark
-      bars.isAppearanceLightNavigationBars=!dark
+     LaunchedEffect(dark){
+      // A system theme transition can reattach the navigation bar after Compose updates.
+      for(wait in listOf(0L,350L,1200L)){
+       delay(wait)
+       val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+       bars.isAppearanceLightStatusBars=!dark
+       bars.isAppearanceLightNavigationBars=!dark
+       window.decorView.requestApplyInsets()
+      }
      }
      val palette=if(dark)listOf(0xff202139,0xff121923,0xff101621) else listOf(0xffdceaff,0xffeff4fd,0xfff2f5fc)
      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.map{Color(it)})).drawBehind{

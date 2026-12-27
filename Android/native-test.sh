@@ -122,10 +122,10 @@ if 'text="设置"' not in open("page.xml").read():
 else:
  print("IME_NOT_VISIBLE")
 subprocess.run(["adb","shell","cmd","uimode","night","yes"],check=True)
-time.sleep(2)
+time.sleep(7)
 capture("dark")
 subprocess.run(["adb","shell","cmd","uimode","night","no"],check=True)
-time.sleep(2)
+time.sleep(4)
 PY
  fi
 done
