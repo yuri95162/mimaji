@@ -40,7 +40,9 @@ Path("Audit.swift").write_text(s[:start]+'''
     precondition(site("192.0.2.2:1234")?.scheme=="http")
     precondition(site("example.com")?.scheme=="https")
     precondition(site("https://user:pass@example.com")==nil)
-    store.shown=shot=="1" || shot=="detail"
+    precondition(store.shown)
+    precondition(destination(["platform":"192.0.2.9：18787"])?.port==18787)
+    store.shown=shot != "edit"
     if shot=="0"{
      let generated=randomPass(25)
      precondition(generated.count==25 && generated.contains(where:{$0.isNumber}) && generated.contains(where:{$0.isUppercase}) && generated.contains(where:{!$0.isLetter && !$0.isNumber}))

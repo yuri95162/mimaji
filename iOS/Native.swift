@@ -67,13 +67,21 @@ struct Sky:View {
  }
 }
 func site(_ s:String)->URL?{
- let raw=s.trimmingCharacters(in:.whitespacesAndNewlines)
+ let raw=s.precomposedStringWithCompatibilityMapping.trimmingCharacters(in:.whitespacesAndNewlines)
  guard !raw.isEmpty,!raw.contains("\\"),raw.rangeOfCharacter(from:.whitespacesAndNewlines)==nil else{return nil}
- let local=raw.range(of:#"^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)([:/?#]|$)"#,options:.regularExpression) != nil
+ let local=raw.range(of:#"^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)([:/?#]|$)"#,options:.regularExpression) != nil
  let candidate=raw.contains("://") ? raw:(local ? "http://":"https://")+raw
  guard let u=URL(string:candidate),let scheme=u.scheme?.lowercased(),["http","https"].contains(scheme),
        let host=u.host,!host.isEmpty,u.user==nil,u.password==nil else{return nil}
  return u
+}
+func destination(_ row:Row)->URL?{
+ if !row.str("link").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{return site(row.str("link"))}
+ for key in ["platform","name"]{
+  let label=row.str(key).precomposedStringWithCompatibilityMapping.trimmingCharacters(in:.whitespacesAndNewlines)
+  if label.range(of:#"^(https?://|(\d{1,3}\.){3}\d{1,3}([:/?#]|$)|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([:/?#]|$))"#,options:.regularExpression) != nil,let url=site(label){return url}
+ }
+ return nil
 }
 extension View{
  func panel(_ radius:CGFloat=20)->some View{
@@ -183,9 +191,8 @@ struct PrivacyControl:View{
  @EnvironmentObject var v:Vault
  var body:some View{
   Button{v.shown.toggle();v.lastAction=Date()}label:{
-   Image(systemName:v.shown ? "eye":"eye.slash").font(.system(size:18,weight:.medium))
-    .foregroundColor(v.shown ? blue:.primary).frame(width:44,height:44)
-    .background(Color(uiColor:.secondarySystemGroupedBackground).opacity(0.92),in:Circle())
+   Image(systemName:v.shown ? "eye":"eye.slash").font(.system(size:17,weight:.regular))
+    .foregroundColor(muted).frame(width:44,height:44).contentShape(Rectangle())
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
  }
 }
@@ -200,6 +207,7 @@ struct NativeLibrary:View {
  @State private var exporting=false
  @State private var export:VaultExport?
  @State private var review=false
+ @State private var bin=false
  @State private var showDraft=false
  @FocusState private var naming:Bool
  @State private var copied=false
@@ -312,7 +320,7 @@ struct NativeLibrary:View {
      HStack(spacing:14){
       Button{var a=r;a["fav"]=r["fav"] as? Bool != true;a["changed"]=stamp();v.write(a,tag){}}label:{Image(systemName:r["fav"] as? Bool==true ? "star.fill":"star").foregroundColor(.orange).frame(width:46,height:46).panel(24)}.disabled(!v.online)
       
-      if let url=site(r.str("link")){Link(destination:url){Image(systemName:"arrow.up.right").frame(width:46,height:46).panel(24)}}
+      if let url=destination(r){Link(destination:url){Label("打开网站",systemImage:"arrow.up.right").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(height:46).panel(24)}}
      }
      VStack(spacing:0){
       let keys=["user","pass","name","group","link","note","expires","tags","state"].filter{!r.str($0).isEmpty}
@@ -455,6 +463,13 @@ struct NativeLibrary:View {
    }.foregroundColor(.white).padding(19).background(Waves()).clipShape(RoundedRectangle(cornerRadius:23))
    Text("安全").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
    VStack(spacing:0){
+    if v.sharedURL != nil{
+     HStack(spacing:12){SymbolTile(name:"key",color:.teal)
+      Toggle("系统自动填充",isOn:Binding(get:{v.sharing},set:{on in if on{v.share()}else{v.stopSharing()}}))
+     }.frame(minHeight:56)
+     Text("仅与填充扩展共享加密副本。还需在系统设置的自动填充中启用密码集。").font(.caption).foregroundColor(muted).padding(.bottom,10)
+     Divider()
+    }
     HStack(spacing:12){SymbolTile(name:"faceid",color:.indigo)
      Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable()}}else{Quick.forget()}})).disabled(v.busy)
     }.frame(minHeight:56)
@@ -471,14 +486,14 @@ struct NativeLibrary:View {
      if let box=v.snapshot?.box{export=VaultExport(box);exporting=true}
     }label:{option("square.and.arrow.up",.indigo,"导出加密备份")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
-    Button{query="";filter="回收站";tab=0}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
+    Button{bin=true}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
     Divider().padding(.leading,44)
     Button{logs=true}label:{option("list.bullet.rectangle",.teal,"本机活动","本次运行")}
     Divider().padding(.leading,44)
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.0.3").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -528,6 +543,7 @@ struct NativeLibrary:View {
    case .failure:v.message="备份未导出"
    }
   }
+  .sheet(isPresented:$bin){RecycleBin()}
   .sheet(isPresented:$review){SecurityReview()}
   .confirmationDialog("清空回收站？",isPresented:$purge,titleVisibility:.visible){
    Button("永久删除回收站全部记录",role:.destructive){clearTrash()}
@@ -561,13 +577,68 @@ struct NativeLibrary:View {
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
    if Date().timeIntervalSince(v.lastAction)>Double(v.data?["timeout"] as? Int ?? 5)*60{v.lock();return}
-   if draft==nil && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
+   if draft==nil && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
   }}
  }
 }
 extension Dictionary where Key==String,Value==Any{var identity:String{str("uid")}}
 let names=["platform":"平台","name":"名称","user":"账号","pass":"密码","link":"网址","group":"分组","totp":"验证码密钥","note":"备注","expires":"到期时间","tags":"标签","state":"状态"]
+struct RecycleBin:View{
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var close
+ @State private var confirm=false
+ @State private var base=""
+ func empty(){
+  guard var obj=v.data,base==v.snapshot?.tag else{v.message="密码库已更新，请重新确认";return}
+  obj["rows"]=v.entries.filter{!$0.deleted}
+  v.perform{try await v.save(obj,base:base)}
+ }
+ var body:some View{
+  let deleted=v.entries.filter{$0.deleted}
+  NavigationStack{
+   List{
+    if deleted.isEmpty{Label("回收站为空",systemImage:"trash").foregroundColor(muted)}
+    ForEach(deleted,id:\.identity){r in
+     HStack{
+      Mark(row:r)
+      VStack(alignment:.leading){
+       Text(v.shown ? r.title:r.safeTitle)
+       Text(v.shown ? r.str("user"):"••••••").font(.caption).foregroundColor(muted)
+      }
+      Spacer()
+      Button("恢复"){
+       var row=r;row["trash"]=0;row["changed"]=stamp()
+       v.write(row,v.snapshot?.tag ?? ""){}
+      }.buttonStyle(.borderless).disabled(!v.online || v.busy)
+     }
+    }
+    if !deleted.isEmpty{
+     Button("清空回收站",role:.destructive){base=v.snapshot?.tag ?? "";confirm=true}.disabled(!v.online || v.busy)
+    }
+    if !v.message.isEmpty{Text(v.message).font(.footnote)}
+   }.navigationTitle("回收站").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("返回"){close()}};ToolbarItem(placement:.confirmationAction){PrivacyControl()}}
+    .confirmationDialog("永久删除回收站全部记录？",isPresented:$confirm,titleVisibility:.visible){
+     Button("永久删除",role:.destructive){empty()}
+     Button("取消",role:.cancel){}
+    }
+  }
+ }
+}
 struct SecurityReview:View{
+ @State private var edit:Draft?
+ func entry(_ r:Row)->some View{
+  Button{edit=Draft(row:r,tag:v.snapshot?.tag ?? "")}label:{
+   HStack{
+    Mark(row:r,size:36)
+    VStack(alignment:.leading){
+     Text(v.shown ? r.title:r.safeTitle).foregroundColor(.primary)
+     Text(v.shown ? r.str("user"):"••••••").font(.caption).foregroundColor(muted)
+    }
+    Spacer();Image(systemName:"pencil")
+   }
+  }.disabled(!v.online || v.busy)
+ }
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
  var body:some View{
@@ -578,10 +649,12 @@ struct SecurityReview:View{
   NavigationStack{
    List{
     Section{Text("仅在本机检查当前密码库。已排除回收站和没有密码的记录。").font(.subheadline).foregroundColor(muted)}
-    Section("重复使用 · \(reused.count) 条"){ForEach(reused,id:\.identity){r in Text(v.shown ? r.title:r.safeTitle)}}
-    Section("少于 12 个字符 · \(short.count) 条"){ForEach(short,id:\.identity){r in Text(v.shown ? r.title:r.safeTitle)}}
+    Section("重复使用 · \(reused.count) 条"){ForEach(reused,id:\.identity){r in entry(r)}}
+    Section("少于 12 个字符 · \(short.count) 条"){ForEach(short,id:\.identity){r in entry(r)}}
     if reused.isEmpty && short.isEmpty{Label("未发现重复或过短的密码",systemImage:"checkmark.circle")}
-   }.navigationTitle("安全检查").toolbar{Button("完成"){close()}}
+   }.navigationTitle("安全检查").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("返回"){close()}};ToolbarItem(placement:.confirmationAction){PrivacyControl()}}
+    .sheet(item:$edit){item in Editor(d:item)}
   }
  }
 }

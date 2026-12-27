@@ -103,6 +103,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  var open:Bool{data != nil}
  func lock(){shown=false;sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
  func reset(){
+  stopSharing()
   pending=nil;events=[];lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
   try? FileManager.default.removeItem(at:Snapshot.file)
   HTTPCookieStorage.shared.cookies?.forEach{HTTPCookieStorage.shared.deleteCookie($0)}
@@ -170,14 +171,31 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   guard let tag=h.value(forHTTPHeaderField:"ETag"),!bytes.isEmpty else{throw Issue("请确认已在网页端创建密码库")}
   let box=try JSONDecoder().decode(Box.self,from:bytes)
   if let prev=snapshot,prev.box.salt != box.salt{
-   pending=nil;Quick.forget();try? FileManager.default.removeItem(at:Snapshot.file);lock()
+   stopSharing();pending=nil;Quick.forget();try? FileManager.default.removeItem(at:Snapshot.file);lock()
   }
   if open && tag != snapshot?.tag{data=try box.decrypt(key)}
   snapshot=Snapshot(host:host,tag:tag,box:box,date:Date())
   received=true;needsCode=false;online=true;lastSync=Date();conflict=false
   if open{cache()}
  }
+ @Published var sharing=UserDefaults.standard.bool(forKey:"shareAutofill")
+ var sharedURL:URL?{
+  guard Bundle.main.builtInPlugInsURL.map({FileManager.default.fileExists(atPath:$0.appendingPathComponent("Passwords.appex").path)}) == true else{return nil}
+  return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.cn.mimaji.personal")?.appendingPathComponent("current.json")
+ }
+ func stopSharing(){
+  if let url=sharedURL{try? FileManager.default.removeItem(at:url)}
+  sharing=false;UserDefaults.standard.removeObject(forKey:"shareAutofill")
+ }
+ func share(){
+  guard let url=sharedURL,let box=snapshot?.box else{message="请检查扩展和共享组签名";return}
+  do{
+   try JSONEncoder().encode(box).write(to:url,options:[.atomic,.completeFileProtection])
+   sharing=true;UserDefaults.standard.set(true,forKey:"shareAutofill")
+  }catch{stopSharing();message="自动填充副本未更新，请重新启用"}
+ }
  func cache(){
+  if sharing{share()}
   do{try JSONEncoder().encode(snapshot).write(to:Snapshot.file,options:[.atomic,.completeFileProtection])}catch{message="服务器已同步，本机离线副本未更新"}
  }
  func unlock(_ password:String?)async throws{
@@ -186,7 +204,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   let k=try await Task.detached{try password.map{try box.derive($0)} ?? Quick.read()}.value
   let obj=try await Task.detached{try box.decrypt(k)}.value
   guard g==generation else{return}
-  data=obj;key=k;shown=false;lastAction=Date();event("已解锁")
+  data=obj;key=k;shown=true;lastAction=Date();event("已解锁")
   if online{cache()}
  }
  func enable()throws{guard open else{return};try Quick.enable(key)}
