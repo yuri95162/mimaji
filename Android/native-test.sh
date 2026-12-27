@@ -41,9 +41,13 @@ s=p.read_text().replace('  setContent{','''  box=JSONObject(assets.open("sample.
   data.put("rows",arr)
   if(intent.getStringExtra("shot")=="detail")selected=arr.getJSONObject(0).text("uid")
   if(intent.getStringExtra("shot")=="edit")editing=arr.getJSONObject(0)
+  check(site("192.0.2.2:1234")?.scheme=="http")
+  check(site("example.com")?.scheme=="https")
+  check(site("https://user:pass@example.com")==null)
+  revealed=intent.getStringExtra("shot") in listOf("1","detail")
   key=k;db=data;''')
 # Only the isolated sample build permits screenshots.
-s=s.replace('else if(!busy&&!readOnly&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
+s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
 p.write_text(s)
 PY
 gradle assembleDebug --max-workers=3

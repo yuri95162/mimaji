@@ -49,12 +49,26 @@ private fun password(n:Int,symbols:Boolean=true)=(1..n).map{("abcdefghijkmnopqrs
 private fun JSONObject.text(k:String)=if(isNull(k)) "" else optString(k)
 private fun JSONObject.title()=text("platform").ifBlank{text("name").ifBlank{text("user").ifBlank{"未命名"}}}
 private fun JSONObject.rows()=getJSONArray("rows").let{a->List(a.length()){a.getJSONObject(it)}}
+private fun JSONObject.displayTitle(show:Boolean):String{
+ if(show)return title()
+ return text("platform").takeUnless{it.isBlank()||it==text("user")||'@' in it}?:text("kind").ifBlank{"账号"}
+}
+private fun site(raw:String):Uri?=runCatching{
+ val s=raw.trim()
+ require(s.isNotEmpty() && s.none{it.isWhitespace()||it=='\\'})
+ val local=Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)([:/?#]|$)""").containsMatchIn(s)
+ val u=Uri.parse(if("://" in s)s else (if(local)"http://" else "https://")+s).normalizeScheme()
+ require(u.scheme in listOf("http","https") && !u.host.isNullOrEmpty() && u.userInfo==null)
+ require(!u.encodedAuthority.orEmpty().contains('%') && !u.encodedAuthority.orEmpty().endsWith(":"))
+ require(u.encodedAuthority.orEmpty().substringAfterLast(':',"").let{it.isEmpty() || it.toIntOrNull() in 1..65535 || u.encodedAuthority.orEmpty().endsWith("]")})
+ u
+}.getOrNull()
 private fun otp(value:String,now:Long):String=runCatching{
  val u=if(value.startsWith("otpauth://totp/"))Uri.parse(value) else null
  val digits=u?.getQueryParameter("digits")?.toInt()?:6
  val period=u?.getQueryParameter("period")?.toInt()?:30
- val algo=u?.getQueryParameter("algorithm")?.uppercase()?:"SHA1"
- require(digits in 6..8 && period>0 && algo in listOf("SHA1","SHA256","SHA512"))
+ val algo=u?.getQueryParameter("algorithm")?.uppercase()?.replace("-","")?:"SHA1"
+ require(digits in listOf(6,8) && period in 10..300 && algo in listOf("SHA1","SHA256","SHA512"))
  var bits=0;var buf=0
  val raw=java.io.ByteArrayOutputStream()
  for(c in (u?.getQueryParameter("secret")?:value).uppercase().filterNot{it.isWhitespace()||it=='='}){
@@ -94,8 +108,36 @@ open class Main:ComponentActivity(){
  private var editTag=""
  private var selected by mutableStateOf("")
  private var revealed by mutableStateOf(false)
+ private var manage=false
+ private var pending:Pair<String,JSONObject>?=null
+ private var promptDraft by mutableStateOf(false)
+ private var pendingClip:String?=null
+ private var expiresAt=0L
+ private val events=mutableStateListOf<String>()
+ private fun event(label:String){
+  events.add(0,android.text.format.DateFormat.format("HH:mm:ss",System.currentTimeMillis()).toString()+"   "+label)
+  if(events.size>60)events.removeAt(60)
+ }
+ private fun seal(data:JSONObject,source:JSONObject,k:ByteArray):JSONObject{
+  val c=Cipher.getInstance("AES/GCM/NoPadding")
+  c.init(Cipher.ENCRYPT_MODE,SecretKeySpec(k,"AES"))
+  return JSONObject(source.toString()).put("iv",enc(c.iv)).put("ct",enc(c.doFinal(data.toString().toByteArray())))
+ }
+ private fun checkpoint(item:JSONObject){
+  val k=key?:return
+  val source=box?:return
+  pending=editTag to seal(JSONObject().put("rows",JSONArray().put(item)),source,k)
+ }
+ private fun clearExpiredClip(){
+  val id=pendingClip?:return
+  if(android.os.SystemClock.elapsedRealtime()<expiresAt || !hasWindowFocus())return
+  val manager=getSystemService(ClipboardManager::class.java)
+  if(manager.primaryClipDescription?.extras?.getString("id")==id)manager.clearPrimaryClip()
+  pendingClip=null
+ }
+ override fun onWindowFocusChanged(focused:Boolean){super.onWindowFocusChanged(focused);if(focused)clearExpiredClip()}
  private fun lock(){
-  epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
+  promptDraft=false;epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
  }
  override fun onStop(){super.onStop();lock()}
  override fun onUserInteraction(){super.onUserInteraction();last=System.currentTimeMillis()}
@@ -124,13 +166,13 @@ open class Main:ComponentActivity(){
   lifecycleScope.launch{
    while(isActive){delay(12000);val data=db?:continue
     if(System.currentTimeMillis()-last>data.optInt("timeout",5).coerceIn(1,30)*60000L)lock()
-    else if(!busy&&!readOnly&&editing==null)runJob{sync()}
+    else if(!busy&&!needCode&&editing==null)runJob{sync()}
    }
   }
  }
  private fun cache(){box=runCatching{JSONObject(device.read()).getJSONObject("box")}.getOrNull()}
  private fun runJob(action:suspend ()->Unit){
-  if(busy)return
+  if(busy){message="操作进行中，请稍后重试";return}
   busy=true;message=""
   val id=epoch
   work=lifecycleScope.launch{
@@ -140,12 +182,14 @@ open class Main:ComponentActivity(){
  }
  private suspend fun request(path:String,body:String?=null,base:String?=null,server:String=host):Reply{
   val sid=session
+  val validator=if(path=="/api/vault"&&body==null&&box!=null)tag else ""
   return withContext(Dispatchers.IO){
    val c=URL(server+path).openConnection() as HttpsURLConnection
    try{
     c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.useCaches=false
     c.setRequestProperty("X-Mimaji","1")
     if(server==host&&sid!=null)c.setRequestProperty("Cookie",sid)
+    if(validator.isNotEmpty())c.setRequestProperty("If-None-Match",validator)
     if(base!=null)c.setRequestProperty("If-Match",base)
     if(body!=null){
      c.requestMethod=if(base==null)"POST" else "PUT";c.doOutput=true
@@ -153,6 +197,7 @@ open class Main:ComponentActivity(){
     }
     when(c.responseCode){
      200,204->Reply(c.inputStream.bufferedReader().use{it.readText()},c.getHeaderField("ETag"),c.getHeaderField("Set-Cookie")?.substringBefore(';'))
+     304->Reply("",validator,null)
      401->error("请验证设备访问码")
      412->error("其他设备已修改，请保留本次内容，返回后同步")
      else->error("服务响应 "+c.responseCode)
@@ -171,13 +216,17 @@ open class Main:ComponentActivity(){
    if(code!=null)session=request("/api/connect",code.trim()).cookie
    val r=request("/api/vault")
    check(!r.tag.isNullOrBlank()){"请先在网页创建密码库"}
+   if(r.body.isEmpty() && box!=null && tag.isNotEmpty() && tag==r.tag){
+    if(readOnly)event("已恢复连接")
+    readOnly=false;needCode=false;return
+   }
    val next=JSONObject(r.body)
    if(box!=null && box!!.text("salt")!=next.text("salt")){
-    device.forget();quick=false;device.clearCache();lock()
+    pending=null;device.forget();quick=false;device.clearCache();lock()
    }
    val k=key
-   if(k!=null && tag!=r.tag){db=withContext(Dispatchers.Default){decrypt(next,k)};device.cache(next.toString())}
-   box=next;tag=r.tag;readOnly=false;needCode=false
+   if(k!=null && tag!=r.tag){db=withContext(Dispatchers.Default){decrypt(next,k)};if(!device.cache(next.toString()))message="本机离线副本未更新"}
+   box=next;tag=r.tag;readOnly=false;needCode=false;event("同步完成")
   }catch(e:Exception){
    if(e is CancellationException)throw e
    readOnly=true;needCode=e.message=="请验证设备访问码";throw e
@@ -189,7 +238,9 @@ open class Main:ComponentActivity(){
    val k=raw?:SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pass.toCharArray(),dec(b.getString("salt")),600000,256)).encoded
    k to decrypt(b,k)
   }
-  key=k;db=data;last=System.currentTimeMillis();if(!readOnly)device.cache(b.toString())
+  key=k;db=data;last=System.currentTimeMillis();if(!readOnly && !device.cache(b.toString()))message="本机离线副本未更新"
+  event("已解锁")
+  promptDraft=pending?.first==tag
  }
  fun verified(id:String,value:String){
   if(id!=token || id.isEmpty())return
@@ -208,11 +259,24 @@ open class Main:ComponentActivity(){
    row.put("history",hist)
   }
   if(i<0)arr.put(row) else arr.put(i,row)
-  val c=Cipher.getInstance("AES/GCM/NoPadding")
-  c.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key!!,"AES"))
-  val next=JSONObject(box!!.toString()).put("iv",enc(c.iv)).put("ct",enc(c.doFinal(data.toString().toByteArray())))
+  submit(data,base){editing=null;pending=null;done()}
+ }
+ private suspend fun submit(data:JSONObject,base:String,done:()->Unit){
+  check(!readOnly&&base.isNotEmpty()&&base==tag){"请同步后再编辑"}
+  val source=box!!;val k=key!!
+  val next=withContext(Dispatchers.Default){seal(data,source,k)}
   val r=request("/api/vault",next.toString(),base)
-  tag=r.tag?:error("请重新同步");box=next;db=data;device.cache(next.toString());editing=null;done();message="已保存"
+  tag=r.tag?:error("请重新同步");box=next;db=data;done()
+  event("已保存更改")
+  message=if(device.cache(next.toString()))"已保存" else "服务器已保存，本机离线副本未更新"
+ }
+ private fun updateVault(change:(JSONObject)->Unit,done:()->Unit={}){
+  val base=tag
+  runJob{
+   val data=JSONObject(db!!.toString())
+   change(data)
+   submit(data,base,done)
+  }
  }
  private fun copy(value:String){
   val clip=ClipData.newPlainText("密码集",value)
@@ -220,7 +284,8 @@ open class Main:ComponentActivity(){
   clip.description.extras=android.os.PersistableBundle().apply{putBoolean("android.content.extra.IS_SENSITIVE",true);putString("id",id)}
   val manager=getSystemService(ClipboardManager::class.java)
   window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);manager.setPrimaryClip(clip);message="已复制"
-  lifecycleScope.launch{delay(45000);if(manager.primaryClipDescription?.extras?.getString("id")==id)manager.clearPrimaryClip()}
+  pendingClip=id;expiresAt=android.os.SystemClock.elapsedRealtime()+45000
+  lifecycleScope.launch{delay(45000);clearExpiredClip()}
  }
  private fun fresh(kind:String="登录账号")=JSONObject().put("uid",UUID.randomUUID().toString()).put("kind",kind)
  private val marks by lazy { JSONObject(assets.open("marks.json").bufferedReader().use{it.readText()}) }
@@ -231,7 +296,7 @@ open class Main:ComponentActivity(){
   val bytes=dec(marks.getJSONArray(id).getString(1))
   return android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size).asImageBitmap().also{images.put(id,it)}
  }
- private val ocean=Brush.linearGradient(listOf(Color(0xff46adff),Color(0xff2266ed),Color(0xff5952db)))
+ private val ocean=Brush.linearGradient(listOf(Color(0xff195fc8),Color(0xff233bb8),Color(0xff5952db)))
  private val surfaceColor:Color @Composable get()=if(isSystemInDarkTheme())Color(0xff212938) else Color.White.copy(alpha=.91f)
  private val subdued:Color @Composable get()=if(isSystemInDarkTheme())Color(0xffbac6da) else Color(0xff637089)
  private val accent:Color @Composable get()=MaterialTheme.colorScheme.primary
@@ -239,7 +304,7 @@ open class Main:ComponentActivity(){
   Icon(image("@"+id),label,Modifier.size(n.dp),tint=color)
  }
  @Composable private fun Mark(r:JSONObject,n:Int=45){
-  val title=r.title()
+  val title=r.displayTitle(revealed)
   val id=remember(title,r.text("icon"),r.text("link")){
    val u=r.text("link").lowercase();val t=title.lowercase()
    r.text("icon").takeIf{it.isNotEmpty()&&marks.has(it)}?:aliases.firstOrNull{(a,_)->t==a || a.length>=2 && (t.startsWith(a)||u.contains("."+a+".")||u.contains("//"+a+".")||a.contains('.')&&u.contains(a))}?.second
@@ -294,7 +359,8 @@ open class Main:ComponentActivity(){
  }
  @Composable private fun Gate(){
   var address by remember{mutableStateOf(host)}
-  var setup by remember{mutableStateOf(host.isEmpty())}
+  var setup by remember{mutableStateOf(host.isEmpty()||manage)}
+  LaunchedEffect(Unit){manage=false}
   var code by remember{mutableStateOf("")}
   var pass by remember{mutableStateOf("")}
   Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)){
@@ -312,7 +378,7 @@ open class Main:ComponentActivity(){
      val target=u.toString()
      check(request("/healthz",server=target).body.trim()=="ok"){"服务地址不正确"}
      if(target!=host){
-      device.forget();device.clearCache();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
+      pending=null;events.clear();device.forget();device.clearCache();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
       prefs.edit().putString("origin",host).apply()
      }
      setup=false;sync()
@@ -335,7 +401,7 @@ open class Main:ComponentActivity(){
    }
    if(busy)CircularProgressIndicator(Modifier.size(22.dp))
    }
-   Text("密码集  ·  2.0.1",fontSize=13.sp,color=subdued)
+   Text("密码集  ·  2.0.2",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -350,11 +416,31 @@ open class Main:ComponentActivity(){
   val groups=all.map{it.text("group")}.filter{it.isNotEmpty()}.distinct()
   val current=all.find{it.text("uid")==selected}
   val edit=editing
-  val tabs=listOf("密码","验证码","生成器","我的")
-  fun back(){when{edit!=null->editing=null;selected!=""->selected="";query!=""->query="";else->tab=0};revealed=false}
+  val tabs=listOf("密码","验证码","生成器","设置")
+  var purge by remember{mutableStateOf(false)}
+  if(purge)AlertDialog(onDismissRequest={purge=false},title={Text("清空回收站？")},text={Text("将永久删除回收站全部记录，历史备份可能仍保留副本。")},confirmButton={
+   TextButton(enabled=!busy&&!readOnly,onClick={
+    purge=false
+    updateVault({obj->
+     val kept=JSONArray()
+     obj.rows().filter{it.optLong("trash")==0L}.forEach{kept.put(it)}
+     obj.put("rows",kept)
+    }){filter="全部"}
+   }){Text("永久删除",color=MaterialTheme.colorScheme.error)}
+  },dismissButton={TextButton(onClick={purge=false}){Text("取消")}})
+  if(promptDraft)AlertDialog(onDismissRequest={},title={Text("恢复未保存的编辑？")},confirmButton={
+   TextButton(onClick={
+    promptDraft=false
+    pending?.takeIf{it.first==tag}?.let{saved->
+     editTag=saved.first
+     editing=decrypt(saved.second,key!!).rows().first()
+    }
+   }){Text("继续编辑")}
+  },dismissButton={TextButton(onClick={pending=null;promptDraft=false}){Text("丢弃")}})
+  fun back(){when{edit!=null->{pending=null;editing=null};selected!=""->selected="";query!=""->query="";else->tab=0}}
   BackHandler(edit!=null||selected!=""||tab!=0||query!=""){if(!busy)back()}
   LaunchedEffect(tab,selected){if(tab==1||selected!="")while(true){tick=System.currentTimeMillis();delay(1000)}}
-  val activeIcon=listOf("KeyRound","Timer","Dices","UserRound")
+  val activeIcon=listOf("KeyRound","Timer","Dices","Settings")
   val focus=androidx.compose.ui.platform.LocalFocusManager.current
   var symbols by remember{mutableStateOf(true)}
   var alphabetical by remember{mutableStateOf(false)}
@@ -379,7 +465,7 @@ open class Main:ComponentActivity(){
        val on=tab==i
        val color=if(on)accent else subdued
        Column(Modifier.weight(1f).clip(CircleShape).background(if(on)accent.copy(.11f) else Color.Transparent)
-        .clickable{focus.clearFocus();tab=i;query="";revealed=false}.padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
+        .clickable{focus.clearFocus();tab=i;query=""}.padding(vertical=7.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)){
         Glyph(activeIcon[i],22,color)
         Text(title,fontSize=12.sp,lineHeight=16.sp,fontWeight=if(on)FontWeight.Bold else FontWeight.Medium,color=color,maxLines=1)
        }
@@ -393,8 +479,7 @@ open class Main:ComponentActivity(){
     Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
      if(inner)Round("ChevronLeft","返回"){if(!busy)back()}
      Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
-     if(inner||tab==2)Round(if(revealed)"Eye" else "EyeOff","显示或隐藏"){revealed=!revealed}
-     if(tab==3&&!inner)Round("RefreshCw","同步",enabled=!busy){runJob{sync()}}
+     Round(if(revealed)"Eye" else "EyeOff",if(revealed)"隐藏全部" else "显示全部"){revealed=!revealed}
      if(current!=null&&edit==null)Round("Pencil","编辑",enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(current.toString())}
      if(tab==0&&!inner){
       Box{
@@ -406,15 +491,15 @@ open class Main:ComponentActivity(){
         DropdownMenuItem(text={Text("立即锁定")},onClick={lock()},leadingIcon={Glyph("Lock")})
        }
       }
-      Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
+      if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
      }
-     if(!inner&&tab==1)Round("Lock","锁定"){lock()}
+
     }
-    if(readOnly)Text("离线只读",color=subdued,fontSize=13.sp)
+    if(readOnly)Text(if(needCode)"只读 · 请锁定后验证设备" else "离线只读 · 正在尝试重连",color=subdued,fontSize=13.sp)
     when{
      edit!=null->Editor(edit,groups)
      current!=null->Detail(current,tick)
-     tab==3->Profile(all.count{it.optLong("trash")==0L})
+     tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){query="";filter="回收站";tab=0}
      else->{
       if(tab==0){
        Input("搜索账号、名称或网站",query){query=it}
@@ -429,10 +514,11 @@ open class Main:ComponentActivity(){
         }
        }
       }
-      LazyColumn(state=listState,modifier=Modifier.weight(1f,false).graphicsLayer{compositingStrategy=CompositingStrategy.Offscreen}.drawWithContent{
-       drawContent()
-       if(listState.canScrollForward)drawRect(Brush.verticalGradient(listOf(Color.Black,Color.Transparent),startY=this.size.height-30.dp.toPx(),endY=this.size.height),blendMode=BlendMode.DstIn)
-      },contentPadding=PaddingValues(bottom=14.dp)){
+      if(tab==0)Row(Modifier.fillMaxWidth().padding(start=4.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+       Text((if(filter=="回收站")"回收站" else "密码记录")+"  "+filtered.size,Modifier.weight(1f),color=subdued,fontSize=14.sp,fontWeight=FontWeight.Medium)
+       if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
+      }
+      LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=14.dp)){
        if(tab==2){
         item{
          Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
@@ -441,7 +527,7 @@ open class Main:ComponentActivity(){
           Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
            Glyph("KeyRound",19,Color.White)
            Text("随机密码",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Medium)
-           IconButton(onClick={roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
+           IconButton(enabled=!busy,onClick={roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
           }
           Text(if(revealed)generated else "•••• •••• •••• ••••",color=Color.White,fontSize=21.sp,lineHeight=28.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
           Button(onClick={copy(generated)},modifier=Modifier.fillMaxWidth().height(46.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff2065e7))){
@@ -453,7 +539,7 @@ open class Main:ComponentActivity(){
          Panel{
           Column(Modifier.padding(horizontal=18.dp,vertical=12.dp)){
            Row{Text("密码长度",Modifier.weight(1f));Text(size.toString(),color=accent,fontWeight=FontWeight.Bold)}
-           Slider(value=size.toFloat(),onValueChange={if(size!=it.toInt()){size=it.toInt();roll()}},valueRange=12f..64f,
+           Slider(enabled=!busy,value=size.toFloat(),onValueChange={if(size!=it.toInt()){size=it.toInt();roll()}},valueRange=12f..64f,
             thumb={Box(Modifier.size(25.dp).shadow(4.dp,CircleShape).background(Color.White).border(1.dp,subdued.copy(.10f),CircleShape))},
             track={state->
              Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(accent.copy(.14f))){
@@ -462,14 +548,14 @@ open class Main:ComponentActivity(){
             })
            DividerLine()
            Row(verticalAlignment=Alignment.CenterVertically){
-            Text("包含特殊符号",Modifier.weight(1f));Switch(symbols,{symbols=it;roll()})
+            Text("包含特殊符号",Modifier.weight(1f));Switch(symbols,{symbols=it;roll()},enabled=!busy)
            }
           }
          }
         }
         item{
          Row(Modifier.fillMaxWidth().padding(vertical=16.dp).clip(RoundedCornerShape(18.dp)).background(surfaceColor).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically){
-          Box(Modifier.weight(1f)){Input("记录名称（可选）",name){name=it}}
+          Box(Modifier.weight(1f)){Input("记录名称（可选）",name){if(!busy)name=it}}
           Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
          }
         }
@@ -486,15 +572,15 @@ open class Main:ComponentActivity(){
         val top=if(i==0||tab==1)23.dp else 0.dp
         val bottom=if(i==filtered.lastIndex||tab==1)23.dp else 0.dp
         Column(Modifier.padding(bottom=if(tab==1)14.dp else 0.dp).clip(RoundedCornerShape(top,top,bottom,bottom)).background(surfaceColor)){
-         Row(Modifier.fillMaxWidth().clickable{focus.clearFocus();selected=r.text("uid");revealed=false}.heightIn(min=74.dp).padding(start=15.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+         Row(Modifier.fillMaxWidth().clickable{focus.clearFocus();selected=r.text("uid")}.heightIn(min=74.dp).padding(start=15.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
           Mark(r)
           Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
-            Text(r.title(),Modifier.weight(1f,false),fontSize=17.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(r.displayTitle(revealed),Modifier.weight(1f,false),fontSize=17.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(r.optBoolean("fav"))Icon(Icons.Default.Star,"收藏",Modifier.size(16.dp),tint=Color(0xffffab28))
            }
            val sub=listOf("user","name","group","kind").map{r.text(it)}.firstOrNull{it.isNotEmpty()&&it!=r.title()}
-           if(sub!=null)Text(sub,fontSize=14.sp,lineHeight=19.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
+           if(sub!=null)Text(if(revealed)sub else "••••••••",fontSize=14.sp,lineHeight=19.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
           }
           if(tab!=1&&r.text("pass").isNotEmpty())IconButton(onClick={copy(r.text("pass"))}){Glyph("Copy",19,subdued,"复制密码")}
           else Box(Modifier.size(44.dp),contentAlignment=Alignment.Center){Glyph("ChevronRight",18,subdued)}
@@ -518,7 +604,7 @@ open class Main:ComponentActivity(){
   val left=period-(tick/1000%period).toInt()
   val col=if(left<=5)Color(0xffee8024) else accent
   Row(Modifier.fillMaxWidth().clickable(enabled=code.isNotEmpty()){copy(code)}.padding(17.dp),verticalAlignment=Alignment.CenterVertically){
-   Text(if(code.isEmpty())"请检查验证码密钥" else code.take(code.length/2)+" "+code.drop(code.length/2),Modifier.weight(1f),fontSize=if(code.isEmpty())15.sp else 29.sp,color=col,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+   Text(if(code.isEmpty())"请检查验证码密钥" else if(!revealed)"••• •••" else code.take(code.length/2)+" "+code.drop(code.length/2),Modifier.weight(1f),fontSize=if(code.isEmpty())15.sp else 29.sp,color=col,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
    Box(contentAlignment=Alignment.Center){
     CircularProgressIndicator(progress={left.toFloat()/period},modifier=Modifier.size(36.dp),strokeWidth=3.dp,color=col,trackColor=col.copy(.12f))
     Text(left.toString(),fontSize=12.sp,color=col)
@@ -531,37 +617,69 @@ open class Main:ComponentActivity(){
    Text(label,Modifier.weight(1f));Glyph("ChevronRight",17,subdued)
   }
  }
- @Composable private fun Profile(total:Int){
+ @Composable private fun Profile(total:Int,deleted:Int,trash:()->Unit){
+  var timeout by remember{mutableStateOf(false)}
+  var log by remember{mutableStateOf(false)}
+  if(timeout)AlertDialog(onDismissRequest={timeout=false},title={Text("自动锁定")},text={
+   Column{
+    Text("在所有设备同步空闲锁定时间。切到后台时仍立即锁定。",color=subdued,fontSize=14.sp)
+    listOf(1,5,10,15,30).forEach{m->
+     Row(Modifier.fillMaxWidth().clickable(enabled=!readOnly&&!busy){
+      timeout=false;updateVault({it.put("timeout",m)})
+     }.padding(vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+      Text("$m 分钟",Modifier.weight(1f))
+      if(m==db?.optInt("timeout",5))Glyph("Check",20,accent)
+     }
+    }
+   }
+  },confirmButton={TextButton(onClick={timeout=false}){Text("取消")}})
+  if(log)AlertDialog(onDismissRequest={log=false},title={Text("本机活动")},text={
+   Column(Modifier.verticalScroll(rememberScrollState())){
+    Text("仅本次运行，不含账号或密码。",color=subdued,fontSize=14.sp)
+    events.forEach{Text(it,Modifier.padding(vertical=7.dp))}
+   }
+  },confirmButton={TextButton(onClick={log=false}){Text("完成")}})
   Column(Modifier.verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(17.dp)){
-   Panel{
-    Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
-     Jewel(56)
-     Column(Modifier.weight(1f)){Text("我的 NAS",fontSize=20.sp,fontWeight=FontWeight.Bold);Text("$total 条记录",color=subdued,fontSize=14.sp)}
-     Text(if(readOnly)"离线" else "已连接",fontSize=13.sp,color=if(readOnly)subdued else Color(0xff0da879))
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp)).background(ocean).padding(19.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Glyph("Server",24,Color.White)
+     Text("我的 NAS",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold,color=Color.White)
+     Text(if(readOnly)"离线只读" else "已连接",fontSize=14.sp,color=Color.White)
+    }
+    Text(if(revealed)host else "••••••••",color=Color.White,fontSize=14.sp,maxLines=2)
+    HorizontalDivider(color=Color.White.copy(.22f))
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("$total 条记录",Modifier.weight(1f),color=Color.White)
+     TextButton(enabled=!busy,onClick={runJob{sync();message="同步完成"}},modifier=Modifier.background(Color.White.copy(.16f),CircleShape)){
+      Glyph("RefreshCw",16,Color.White);Text(" 立即同步",color=Color.White)
+     }
     }
    }
    Panel{
-    Column(Modifier.padding(17.dp)){Text("服务器",color=subdued,fontSize=13.sp);Text(host)}
-    DividerLine(16);Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){Glyph("Clock",19,subdued);Text("自动锁定",Modifier.weight(1f));Text((db?.optInt("timeout",5)?:5).toString()+" 分钟",color=subdued)}
-   }
-   Panel{
+    Option("Clock","自动锁定  ·  "+(db?.optInt("timeout",5)?:5)+" 分钟",0xffe28a23){if(readOnly)message="连接服务器后可修改" else timeout=true}
+    DividerLine(60)
     Option("Fingerprint",if(quick)"关闭生物识别" else "启用生物识别",0xff6c60ed){if(quick){device.forget();quick=false}else{token=UUID.randomUUID().toString();device.verify(enc(key!!),token)}}
     DividerLine(60);Option("KeyRound","系统自动填充",0xff347ef6){runCatching{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,Uri.parse("package:"+packageName)))}.onFailure{message="请在系统设置中选择密码集"}}
    }
+   Panel{
+    Option("Trash2","回收站  ·  $deleted",0xff64748b,trash)
+    DividerLine(60);Option("History","本机活动",0xff079884){log=true}
+    DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
+   }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.1",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.0.2",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
-  val u=Uri.parse(r.text("link"))
+  val u=site(r.text("link"))
   Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
    Mark(r,76)
-   Text(r.title(),fontSize=23.sp,fontWeight=FontWeight.Bold)
+   Text(r.displayTitle(revealed),fontSize=23.sp,fontWeight=FontWeight.Bold)
    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
     if(!readOnly)IconButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("fav",!r.optBoolean("fav")))},modifier=Modifier.background(surfaceColor,CircleShape)){
      if(r.optBoolean("fav"))Icon(Icons.Default.Star,"取消收藏",tint=Color(0xffffab28)) else Glyph("Star",21,Color(0xffec9a17),"收藏")
     }
-    if(u.scheme in listOf("http","https")&&u.host!=null&&u.userInfo==null)Round("Globe","打开网站"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}}
+    if(u!=null)Round("Globe","打开网站"){runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}}
     if(r.text("pass")!="")Round("Copy","复制密码"){copy(r.text("pass"))}
    }
    if(recipient().isNotEmpty())Button(onClick={fill(r.text("user"),r.text("pass"))}){Text("填入 "+recipient())}
@@ -582,7 +700,7 @@ open class Main:ComponentActivity(){
  }
  @Composable private fun Value(title:String,value:String,secret:Boolean){
   Row(Modifier.fillMaxWidth().clickable{copy(value)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,color=subdued,fontSize=13.sp);Text(if(secret&&!revealed)"••••••••••••" else value)}
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(title,color=subdued,fontSize=13.sp);Text(if(!revealed)"••••••••••••" else value)}
    Glyph("Copy",19,subdued,"复制")
   }
  }
@@ -596,9 +714,9 @@ open class Main:ComponentActivity(){
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
-      Input(t,item.text(k),!revealed&&(k=="pass"||k=="totp")){item=JSONObject(item.toString()).put(k,it)}
-      if(k=="pass")TextButton(onClick={item=JSONObject(item.toString()).put(k,password(20))},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
-      if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{g->TextButton(onClick={item=JSONObject(item.toString()).put(k,g)}){Text(g)}}}
+      Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){if(!busy){item=JSONObject(item.toString()).put(k,it);checkpoint(item)}}
+      if(k=="pass")TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
+      if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{g->TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,g);checkpoint(item)}){Text(g)}}}
      }
     }
    }
