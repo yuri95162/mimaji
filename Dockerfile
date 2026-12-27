@@ -6,7 +6,7 @@ RUN mkdir -p /data && chown 10001:10001 /data && chmod 700 /data && CGO_ENABLED=
 RUN test -s /etc/ssl/certs/ca-certificates.crt || apk add --no-cache ca-certificates
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-LABEL org.opencontainers.image.title="Mimaji" org.opencontainers.image.version="1.1.0"
+LABEL org.opencontainers.image.title="Mimaji" org.opencontainers.image.version="1.1.1"
 COPY --from=build /mimaji /mimaji
 COPY --from=build --chown=10001:10001 /data /data
 ENV DATA_DIR=/data

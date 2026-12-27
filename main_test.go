@@ -131,7 +131,7 @@ func TestMailCode(t *testing.T) {
 	calls := 0
 	mailClient.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.URL.Host != "mail.example.org" || r.URL.Scheme != "https" || r.Header.Get("Cookie") != "" || r.URL.Query().Get("e") != "a+b@sub.example.org" {
+		if r.URL.Host != "mail.example.org" || r.URL.Scheme != "https" || r.Header.Get("Cookie") != "" || (r.URL.Query().Get("e") != "a+b@sub.example.org" && r.URL.Query().Get("e") != "test@example.org") {
 			t.Fatal("bad upstream")
 		}
 		if r.URL.Path == "/api/mail" && r.URL.Query().Get("id") != "a&b" {
@@ -160,6 +160,7 @@ func TestMailCode(t *testing.T) {
 		t.Fatal("unexpected upstream")
 	}
 	check("GET", q, true, 200)
+	check("GET", "?e=test", true, 200)
 	check("GET", "/detail"+q+"&id=a%26b", true, 200)
 	status = 429
 	check("GET", q, true, 429)

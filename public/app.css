@@ -2165,3 +2165,14 @@ dialog #notice {
   .input input,.input textarea,.formbody select,#query,#genName {font-size:16px}
 }
 :focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+
+.mailEntry{padding:10px 14px}
+.mailQuery{display:flex;align-items:flex-end;gap:10px}
+.mailQuery .input{flex:1;min-width:0;margin:0}
+.mailQuery .primary{min-height:44px;flex:none}
+.mailItem.card{padding:16px;margin:12px 0;overflow-wrap:anywhere}
+.mailItem strong{font-size:26px;letter-spacing:.045em}
+.mailItem .hint{margin:6px 0}
+.mailItem .hint:first-of-type{color:inherit;font-weight:600}
+.mailBody{white-space:pre-wrap;line-height:1.55;font-size:14px}
+#mailStatus{overflow-wrap:anywhere}

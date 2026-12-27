@@ -227,9 +227,11 @@ async function run(a, v, b) {
   const patch = (p, msg, after) =>
     commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p } : x)) }, msg, after);
   switch (a) {
+    case 'mailInbox': return openMail();
     case 'mailCode': return openMail(db.rows.find(x=>x.uid===v));
-    case 'copyMail': return currentMail?.copy?.();
-    case 'mailDetail': currentMail?.detail?.(b); return;
+    case 'queryMail': return queryMail();
+    case 'copyMail': return currentMail?.copy(v);
+    case 'mailDetail': currentMail?.detail(v,b); return;
     case 'showEventLog': return showEventLog();
     case 'clearLog': eventLog = []; localStorage.removeItem('mimaji-event-log'); dismiss(); return toast('日志已清空');
     case 'clearLegacyInfo': {

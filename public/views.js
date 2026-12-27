@@ -141,6 +141,8 @@ function drawList() {
         (mobile.matches
           ? mobileEmpty()
           : `<div class="empty">${I(q ? 'SearchX' : 'Inbox', 36)}<h3>${q ? '没有匹配的账号' : mode === 'all' ? '开始使用密码集' : mode === 'risk' ? '暂无待检查项' : '这里还没有记录'}</h3>${q ? action('clear', '清空搜索', 'quiet') : mode === 'all' ? action('add', '添加第一条密码', 'primary', 'Plus') + action('backup', '从钥集导入', 'quiet', 'FileUp') : action('mode', '全部密码', 'quiet', '', 'all')}</div>`);
+  if (mode === 'otp') $('#records').insertAdjacentHTML('afterbegin',
+    '<div class="mailEntry">'+action('mailInbox','邮箱收码','primary wide','Envelope')+'</div>');
   if (mobile.matches && selectedBatch) updateBulk();
   detail();
 }
@@ -265,7 +267,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.0</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.1</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',

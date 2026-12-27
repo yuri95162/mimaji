@@ -277,7 +277,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.0", s.Addr)
+	log.Println("Mimaji 1.1.1", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -303,6 +303,9 @@ func serveMailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("e")))
+	if !strings.Contains(e, "@") && e != "" {
+		e += "@" + root
+	}
 	local, domain, _ := strings.Cut(e, "@")
 	if len(e) > 254 || !localPattern.MatchString(local) || !domainPattern.MatchString(domain) || (domain != root && !strings.HasSuffix(domain, "."+root)) {
 		fail(400)

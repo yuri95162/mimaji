@@ -234,7 +234,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.0</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.1</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -454,66 +454,90 @@ function stopMail() {
   currentMail = null;
 }
 function openMail(row) {
-  const address = mailBox(row);
-  if (!address || row.trash || demo) return toast('请在已连接的密码库中配置取码邮箱');
-  modal('邮件验证码', info(isHidden() ? '••••••' : address) +
-    '<div id="mailStatus" role="status">正在确认已有邮件…</div><div id="mailResult"></div>');
+  if (demo || row?.trash) return toast('请先连接你的私人密码库');
+  modal('邮箱收码',
+    '<div class="mailQuery">'+input('mailAddress','收件邮箱',mailBox(row),'邮箱前缀或完整地址',isHidden()?'password':'text')+
+    action('queryMail','查询','primary')+'</div>'+
+    '<p class="hint" id="mailStatus" role="status">可直接查询最近邮件，无需保存账号。</p><div id="mailResult"></div>');
+  const field = $('#mailAddress');
+  field.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); queryMail(); }
+  };
+  if (field.value) queryMail();
+  else field.focus();
+}
+function queryMail() {
+  const field = $('#mailAddress'), address = field.value.trim();
+  if (!address) return toast('请填写收件邮箱');
+  field.blur();
+  stopMail();
   const panel = currentMail = {controller:new AbortController()};
   const status = $('#mailStatus'), result = $('#mailResult');
-  const seen = new Set();
-  const showError = e => {
-    if (panel !== currentMail) return;
-    status.textContent = ({400:'请检查取码邮箱和域名',503:'请先在 NAS 配置取码域名',502:'无法连接邮件服务'})[e.status] || e.message;
-    stopMail();
-  };
+  result.replaceChildren();
+  status.textContent = '正在查询…';
+  let rows = [], signature = '';
+  const hint = text => {status.textContent = (isHidden()?'':address+' · ')+text;};
   async function fetchMail(id) {
     const path = id == null ? 'mailcode?' : 'mailcode/detail?';
     const query = new URLSearchParams({e:address});
     if (id != null) query.set('id',id);
     const response = await request(path+query,'GET',undefined,{},panel.controller.signal);
     const data = await response.json();
-    if (!data.ok) throw Error('邮件服务不可用');
+    if (!data || data.ok === false) throw Error('邮件服务不可用');
     return data;
   }
-  async function poll(initial) {
+  panel.copy = i => copy(String(rows[i].code));
+  panel.detail = async (i,button) => {
+    const node = button.nextElementSibling;
+    if (node.textContent) {
+      node.hidden = !node.hidden;
+      button.textContent = node.hidden ? '查看详情':'收起';
+      return;
+    }
+    button.disabled = true;
+    button.textContent = '读取中…';
     try {
-      const {items} = await fetchMail();
-      if (panel !== currentMail) return;
-      if (!Array.isArray(items)) throw Error('邮件列表格式异常');
-      for (const item of items) {
-        if (item?.id == null || seen.has(String(item.id))) continue;
-        seen.add(String(item.id));
-        const code = String(item.code ?? '').trim();
-        if (initial || !code) continue;
-        clearTimeout(panel.deadline);
-        status.textContent = '已收到验证码';
-        result.innerHTML = '<h2 class="mono"></h2>' + action('copyMail','复制验证码','primary wide','Copy');
-        result.querySelector('h2').textContent = isHidden() ? '••••••' : code;
-        panel.copy = () => copy(code);
-        if (!isHidden()) {
-          result.insertAdjacentHTML('beforeend', [item.subject,item.from,item.date].map(x=>info(String(x??''))).join('') +
-            action('mailDetail','邮件详情','secondary wide'));
-          panel.detail = async button => {
-            button.disabled = true;
-            try {
-              const data = await fetchMail(item.id);
-              if (panel !== currentMail) return;
-              const m = data.item || data.mail || data;
-              const body = document.createElement('p');
-              body.className = 'value';
-              body.textContent = String(m.text || m.body || m.content || m.html || '无正文');
-              button.replaceWith(body);
-            } catch(e) {
-              if (panel === currentMail) {button.disabled = false;status.textContent = e.message;}
-            }
-          };
-        }
-        return;
-      }
-      status.textContent = '请发送验证码，正在等待新邮件…';
-      panel.timer = setTimeout(()=>poll(false),5000);
-    } catch(e) { showError(e); }
+      const data = await fetchMail(rows[i].id);
+      if (panel !== currentMail || !button.isConnected) return;
+      const m = data.item || data.mail || data;
+      node.textContent = String(m.text || m.body || m.content || m.html || '无正文');
+      node.hidden = false;
+      button.textContent = '收起';
+    } catch(e) {
+      if (panel === currentMail) {button.textContent = '重试详情';hint(e.message);}
+    } finally {button.disabled=false;}
+  };
+  function render(m,i) {
+    const code=String(m.code??'').trim(), hidden=isHidden();
+    const meta=[m.subject,m.from || m.sender,m.date || m.time].filter(Boolean);
+    return '<article class="mailItem card"><div class="row"><div class="grow">'+
+      (code ? '<strong class="mono">'+(hidden?'••••••':esc(code))+'</strong>':'未识别到验证码')+
+      '</div>'+(code?action('copyMail','复制','secondary','Copy',String(i)):'')+'</div>'+
+      (hidden?'':meta.map(x=>info(String(x))).join('')+
+       (m.id!=null?action('mailDetail','查看详情','quiet','',String(i))+'<div class="mailBody" hidden></div>':''))+'</article>';
   }
-  panel.deadline = setTimeout(()=>showError(Error('3 分钟内未收到验证码')),180000);
-  poll(true);
+  async function poll() {
+    try {
+      const data = await fetchMail();
+      if (panel !== currentMail || panel.paused) return;
+      const items = data.items || data.mails;
+      if (!Array.isArray(items)) throw Error('邮件列表格式异常');
+      const next = JSON.stringify(items);
+      if (next !== signature) {
+        signature = next;
+        rows = items.filter(Boolean);
+        result.innerHTML = rows.map(render).join('');
+      }
+      hint((rows.length?'共 '+rows.length+' 封':'暂无邮件')+' · 每 5 秒刷新');
+      panel.timer = setTimeout(poll,5000);
+    } catch(e) {
+      if (panel !== currentMail || panel.paused) return;
+      clearTimeout(panel.deadline);
+      hint(({400:'请检查取码邮箱和域名',503:'请先在 NAS 配置取码域名',502:'无法连接邮件服务'})[e.status] || e.message);
+    }
+  }
+  panel.deadline = setTimeout(()=>{
+    panel.paused=true;clearTimeout(panel.timer);hint('自动刷新已暂停，点查询继续');
+  },180000);
+  poll();
 }
