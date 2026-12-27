@@ -789,7 +789,7 @@ open class Main:ComponentActivity(){
       val j=fetch()
       val a=j.optJSONArray("items")?:j.getJSONArray("mails")
       messages=List(a.length()){a.getJSONObject(it)}
-      if(shared&&!j.optBoolean("configured")){status="等待接入域名收件服务";return@LaunchedEffect}
+      if(shared&&!j.optBoolean("configured")){status="等待接入域名收件服务";break}
       status=if(j.optBoolean("offline"))"同步中断，显示已保存邮件" else (if(messages.isEmpty())"暂无邮件" else "共 "+messages.size+" 封")+" · 每 5 秒刷新"
       delay(5000)
      }
