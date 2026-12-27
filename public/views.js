@@ -1,7 +1,8 @@
 const navItems = [
   ['all', 'KeyRound', '全部密码', '#237bff'],
   ['fav', 'Star', '个人收藏', '#ff9c00'],
-  ['otp', 'Timer', '验证码', '#8661f9'],
+  ['otp', 'Timer', '2FA 动态口令', '#8661f9'],
+  ['mail','Envelope','邮箱取码','#267cff'],
   ['risk', 'ShieldAlert', '安全检查', '#f06949'],
   ['trash', 'Trash2', '回收站', '#858b99'],
 ];
@@ -16,7 +17,7 @@ function subset(m) {
       : !d.trash &&
         (m === 'all' ||
           (m === 'fav' && d.fav) ||
-          (m === 'otp' && (d.totp || mailBox(d))) ||
+          (m === 'otp' && d.totp) ||
           (m === 'risk' && (issues(d, []).length || counts.get(d.pass) > 1)) ||
           m === 'g:' + d.group ||
           m === 't:' + d.kind),
@@ -35,7 +36,7 @@ function nav(m, icon, title, color, count) {
 }
 function menu() {
   const groups = groupNames();
-  return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, subset(m).length)).join('')}</div>
+  return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, m==='mail'?'':subset(m).length)).join('')}</div>
  ${groups.length ? '<h4>我的分组</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], subset('g:' + g).length)).join('') : ''}
  <h4>工具</h4>${action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
 }
@@ -48,6 +49,12 @@ function draw() {
       mobile.matches && root.classList.contains('opened') ? detailY : $('#records')?.scrollTop || 0,
     ys = $('.sidenav')?.scrollTop || 0;
   root.className = 'workspace' + (opened ? ' opened' : '');
+  if (mode === 'mail') {
+    drawInbox();
+    if (mobile.matches) syncBack();
+    return;
+  }
+  stopMail();
   root.innerHTML = mobile.matches
     ? '<main class="listpane">' +
       mobileHead() +
@@ -86,6 +93,7 @@ function draw() {
   if (mobile.matches) syncBack();
 }
 function drawList() {
+  if(mode==='mail') return;
   if (mobile.matches && ['me', 'generator'].includes(mode)) {
     $('#records').innerHTML = specialPhone();
     if (mode === 'generator') renderRoll();
@@ -141,8 +149,6 @@ function drawList() {
         (mobile.matches
           ? mobileEmpty()
           : `<div class="empty">${I(q ? 'SearchX' : 'Inbox', 36)}<h3>${q ? '没有匹配的账号' : mode === 'all' ? '开始使用密码集' : mode === 'risk' ? '暂无待检查项' : '这里还没有记录'}</h3>${q ? action('clear', '清空搜索', 'quiet') : mode === 'all' ? action('add', '添加第一条密码', 'primary', 'Plus') + action('backup', '从钥集导入', 'quiet', 'FileUp') : action('mode', '全部密码', 'quiet', '', 'all')}</div>`);
-  if (mode === 'otp') $('#records').insertAdjacentHTML('afterbegin',
-    '<div class="mailEntry">'+action('mailInbox','邮箱收码','primary wide','Envelope')+'</div>');
   if (mobile.matches && selectedBatch) updateBulk();
   detail();
 }
@@ -267,7 +273,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.1</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.2</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',

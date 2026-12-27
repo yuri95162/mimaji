@@ -72,7 +72,7 @@ function changeTab(to) {
   }
   mobileSnapshot();
   selectedBatch = null;
-  const view = phoneViews.get(to) || { mode: to === 'home' ? 'all' : to };
+  const view = phoneViews.get(to) || { mode: to === 'home' ? 'all' : to==='otp'?'mail':to };
   mode = view.mode;
   q = view.q || '';
   ordering = view.ordering || 'new';
@@ -192,7 +192,7 @@ function mePage() {
  <h4>安全与恢复</h4><div class="menucard">${toolPanel('risk', '安全检查', 'ShieldCheck') + toolPanel('trash', '回收站', 'Trash2')}</div>
  <h4>数据与偏好</h4><div class="menucard">${profileLink('backup', '导入与备份', 'Archive', '') + profileLink('settings', '设置', 'Settings', db.timeout + ' 分钟自动锁定')}</div>
  ${action('lock', demo ? '退出演示' : '立即锁定', 'secondary wide locknow', demo ? 'LogOut' : 'LockKeyhole')}
- <div class="edition">密码集 1.1.1 · 个人版</div>`;
+ <div class="edition">密码集 1.1.2 · 个人版</div>`;
 }
 function mobileHead() {
   const gen = mode === 'generator',
@@ -219,7 +219,8 @@ function mobileHead() {
         ? btn('sort', 'ArrowDownUp', '排序', 'ib sort') + privacyButton()
         : privacyButton();
   return `<div class="listhead phoneHead"><div class="row spaced">${saved ? btn('tab', 'ChevronLeft', '返回生成器', 'ib', 'generator') : ''}<h1 class="clip">${esc(title)}</h1><div class="grow"></div>${tools}</div>
- ${me || gen ? '' : `<div class="search">${I('Search', 18)}<input type="search" id="query" autocomplete="off" autocapitalize="off" placeholder="${mode === 'otp' ? '搜索验证码' : saved ? '搜索生成记录' : '搜索账号、名称或网站'}" aria-label="搜索" value="${esc(q)}"></div>`}
+ ${mode==='otp'||mode==='mail'?verificationSwitch():''}
+ ${me || gen || mode==='mail' ? '' : `<div class="search">${I('Search', 18)}<input type="search" id="query" autocomplete="off" autocapitalize="off" placeholder="${mode === 'otp' ? '搜索验证码' : saved ? '搜索生成记录' : '搜索账号、名称或网站'}" aria-label="搜索" value="${esc(q)}"></div>`}
  ${home ? '<div class="chips">' + (kindFilter ? action('clearKind', kindFilter, 'kindChip', 'X') : '') + chips.map(([m, t]) => action('mode', t, m === mode ? 'current' : '', m === 'fav' ? 'Star' : '', m)).join('') + '</div>' : ''}
  </div>`;
 }

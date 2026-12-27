@@ -1,6 +1,6 @@
 services:
   mimaji:
-    image: mimaji:1.1.1
+    image: mimaji:1.1.2
     platform: linux/amd64
     pull_policy: never
     container_name: mimaji

@@ -227,7 +227,9 @@ async function run(a, v, b) {
   const patch = (p, msg, after) =>
     commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p } : x)) }, msg, after);
   switch (a) {
-    case 'mailInbox': return openMail();
+    case 'clearMail': stopMail(); drawInbox(); $('#mailAddress').focus(); return;
+    case 'useMail': $('#mailAddress').value=v; return queryMail();
+    case 'refreshMail': $('#mailAddress').value=currentMail?.address || $('#mailAddress').value; return queryMail();
     case 'mailCode': return openMail(db.rows.find(x=>x.uid===v));
     case 'queryMail': return queryMail();
     case 'copyMail': return currentMail?.copy(v);

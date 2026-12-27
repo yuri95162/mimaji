@@ -81,8 +81,8 @@ async function saveGen() {
   });
 }
 function tabCode(m) {
-  return m === 'otp'
-    ? m
+  return m === 'otp' || m === 'mail'
+    ? 'otp'
     : m === 'generator' || m === savedMode
       ? 'generator'
       : m === 'me'
@@ -126,8 +126,6 @@ function phoneRecord(d) {
   let txt = d.kind === '生成的密码' ? stampTime(d.changed) + ' · ' + d.pass.length + ' 位' : sub(d);
   let right = d.trash
     ? ''
-    : mode === 'otp' && mailBox(d)
-      ? btn('mailCode','Envelope','获取邮件验证码','ib quick',d.uid)
     : isCode
       ? btn('fastcode', 'Copy', '复制验证码', 'ib quick', d.uid)
       : d.pass
