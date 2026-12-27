@@ -324,8 +324,13 @@ struct NativeLibrary:View {
       ForEach(keys,id:\.self){k in
        if k=="link",let url=destination(r){
         HStack(spacing:0){
-         field("网址",r.str(k).isEmpty ? url.absoluteString:r.str(k),false)
-         Link(destination:url){Image(systemName:"arrow.up.right.square").font(.title3).frame(width:44,height:48)}.accessibilityLabel("打开网站").padding(.trailing,6)
+         let value=r.str(k).isEmpty ? url.absoluteString:r.str(k)
+         VStack(alignment:.leading,spacing:6){
+          Text("网址").font(.caption).foregroundStyle(.secondary)
+          Text(v.shown ? value:"••••••••")
+         }.frame(maxWidth:.infinity,alignment:.leading).padding(16)
+         Link(destination:url){Image(systemName:"arrow.up.right.square").font(.title3).frame(width:48,height:50)}.accessibilityLabel("打开网站")
+         Button{copy(value)}label:{Image(systemName:"doc.on.doc").frame(width:48,height:50)}.foregroundStyle(.secondary).accessibilityLabel("复制网址").padding(.trailing,4)
         }
        }else{field(names[k] ?? k,r.str(k),k=="pass")}
        if k != keys.last{Divider().padding(.leading,16)}
@@ -383,20 +388,28 @@ struct NativeLibrary:View {
    else{records(items)}
   }
  }
- @State private var emailMode=true
+ @State private var emailMode=false
  var codes:some View{
   VStack(spacing:18){
-   Picker("验证方式",selection:$emailMode){
-    Text("邮箱取码").tag(true)
-    Text("2FA 动态口令").tag(false)
-   }.pickerStyle(.segmented)
+   HStack(spacing:5){
+    ForEach([false,true],id:\.self){mail in
+     Button{withAnimation(.easeInOut(duration:0.18)){emailMode=mail}}label:{
+      Label(mail ? "邮箱收件":"2FA 动态口令",systemImage:mail ? "tray.fill":"timer")
+       .font(.system(size:16,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.78)
+       .foregroundColor(emailMode==mail ? blue:muted).frame(maxWidth:.infinity,minHeight:50)
+       .background(emailMode==mail ? Color(uiColor:.secondarySystemGroupedBackground):.clear,in:RoundedRectangle(cornerRadius:16,style:.continuous))
+       .shadow(color:.black.opacity(emailMode==mail ? 0.05:0),radius:4,y:2)
+     }.buttonStyle(.plain).accessibilityAddTraits(emailMode==mail ? .isSelected:[])
+    }
+   }.padding(5).background(Color.secondary.opacity(0.12),in:RoundedRectangle(cornerRadius:21,style:.continuous))
    if emailMode{MailPanel(address:"",input:"",query:"")}
    else{dynamicCodes}
   }
  }
  var dynamicCodes:some View{
   LazyVStack(spacing:14){
-   if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加验证码密钥，即可查看动态口令。")}
+   QuickToken(copy:copy)
+   if !rows.isEmpty{Text("已保存的口令").font(.headline).frame(maxWidth:.infinity,alignment:.leading)}
    ForEach(rows,id:\.identity){r in
     VStack(spacing:0){
      rowView(r)
@@ -763,6 +776,43 @@ extension Dictionary where Key==String,Value==Any{
   }
  }
 }
+struct QuickToken:View{
+ @EnvironmentObject var v:Vault
+ let copy:(String)->Void
+ @State private var seed=""
+ @State private var title=""
+ @State private var checked=""
+ @State private var error=""
+ @FocusState private var focus:Bool
+ func verify(){
+  focus=false
+  let key=seed.trimmingCharacters(in:.whitespacesAndNewlines)
+  if key.count<8 || CodeView.code(key,Date())==nil{error="请输入 Base32 密钥或 otpauth:// 链接";checked="";return}
+  checked=key;error=""
+ }
+ var body:some View{
+  VStack(alignment:.leading,spacing:14){
+   Label("动态口令查询",systemImage:"key.fill").font(.headline)
+   SecureField("输入密钥或 otpauth:// 链接",text:$seed).textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus).submitLabel(.search).onSubmit(verify).padding(.horizontal,14).frame(height:52).background(Color.secondary.opacity(0.09),in:RoundedRectangle(cornerRadius:15)).onChange(of:seed){_ in checked="";error=""}
+   if !error.isEmpty{Text(error).font(.footnote).foregroundStyle(.orange)}
+   if checked.isEmpty{
+    Button(action:verify){Text("查询动态口令").font(.headline).frame(maxWidth:.infinity,minHeight:50).foregroundStyle(.white).background(LinearGradient(colors:[Color.blue,Color.indigo],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:16))}.disabled(seed.isEmpty)
+   }else{
+    CodeTile(row:["totp":checked],copy:copy)
+    TextField("记录名称",text:$title).padding(.horizontal,14).frame(height:50).background(Color.secondary.opacity(0.09),in:RoundedRectangle(cornerRadius:15))
+    HStack{
+     Button("清空"){seed="";title="";checked=""}.frame(minWidth:68,minHeight:48)
+     Button{
+      let key=checked
+      if v.entries.contains(where:{!$0.deleted && $0.str("totp")==key}){error="此密钥已保存";return}
+      var row=fresh();row["platform"]=title.trimmingCharacters(in:.whitespacesAndNewlines);row["totp"]=key;row["changed"]=stamp()
+      v.write(row,v.snapshot?.tag ?? ""){seed="";checked="";title="";v.message="动态口令已保存"}
+     }label:{Label("新增并保存",systemImage:"plus").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.borderedProminent).disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !v.online || v.busy)
+    }
+   }
+  }.padding(18).panel()
+ }
+}
 struct MailButton:View{
  let address:String
  @State private var active=false
@@ -778,6 +828,10 @@ struct MailPanel:View{
  @State var input:String
  @State var query:String
  @State private var messages:[Row]=[]
+ @State private var configured=true
+ @State private var removing=""
+ @State private var deleting=""
+ @State private var allMail=true
  @State private var status=""
  @State private var retry=0
  @State private var detail=""
@@ -788,7 +842,8 @@ struct MailPanel:View{
   q.queryItems=[URLQueryItem(name:"e",value:query)]
   if let id=id{q.queryItems?.append(URLQueryItem(name:"id",value:id))}
   let encoded=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
-  let (data,_)=try await v.send("/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded)
+  let path=allMail ? "/api/inbox"+(id.map{"/detail?id="+$0} ?? "") : "/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded
+  let (data,_)=try await v.send(path)
   try Task.checkCancellation()
   guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool != false else{throw Issue("邮件服务不可用")}
   return obj
@@ -800,16 +855,18 @@ struct MailPanel:View{
   messages=[];detail="";status="正在查询…";retry+=1
  }
  func poll()async{
-  guard !query.isEmpty else{return}
+  allMail=address.isEmpty
   do{
-   for _ in 0..<36{
+   while !Task.isCancelled{
     let obj=try await fetch()
     guard let rows=(obj["items"] ?? obj["mails"]) as? [Row] else{throw Issue("邮件列表格式异常")}
+    if allMail{configured=obj["configured"] as? Bool ?? false}
     messages=rows
-    status=(rows.isEmpty ? "暂无邮件":"共 \(rows.count) 封")+" · 每 5 秒刷新"
+    if allMail && !configured{status="等待接入域名收件服务";return}
+    if obj["offline"] as? Bool == true{status="同步中断，显示已保存邮件"}else{status=(rows.isEmpty ? "暂无邮件":"共 \(rows.count) 封")+" · 每 5 秒刷新"}
     try await Task.sleep(nanoseconds:5_000_000_000)
    }
-   status="自动刷新已暂停，点查询继续"
+
   }catch{if !Task.isCancelled{status=error.localizedDescription}}
  }
  @ViewBuilder func message(_ row:Row)->some View{
@@ -824,11 +881,13 @@ struct MailPanel:View{
     }
    }else{Text("未识别到验证码").foregroundStyle(.secondary)}
    if v.shown{
+    if allMail{Text("收件人  "+row.str("to")).font(.subheadline).foregroundStyle(.secondary)}
     Text(row.str("subject")).font(.headline)
     Text(row.str("from").isEmpty ? row.str("sender"):row.str("from")).font(.subheadline)
     Text(row.str("date").isEmpty ? row.str("time"):row.str("date")).font(.caption).foregroundStyle(.secondary)
     if !id.isEmpty{
      Button(detail==id ? "收起":"查看详情"){bodyText="读取中…";detail=detail==id ? "":id}.buttonStyle(.borderless)
+     if allMail{Button("删除邮件",role:.destructive){removing=id}.frame(minHeight:44)}
      if detail==id{Text(bodyText).font(.callout)}
     }
    }
@@ -861,16 +920,30 @@ struct MailPanel:View{
  }
  var body:some View{
   VStack(alignment:.leading,spacing:16){
-   compose
+   if address.isEmpty{
+    HStack{
+     VStack(alignment:.leading,spacing:7){Label("全部收件地址",systemImage:"tray.full.fill").font(.headline);Text(status.isEmpty ? "正在同步…":status).font(.footnote).foregroundStyle(.secondary)}
+     Spacer()
+     Button{retry+=1}label:{Label("刷新",systemImage:"arrow.clockwise").frame(minWidth:76,minHeight:40)}.buttonStyle(.bordered)
+    }.padding(16).panel()
+   }else{compose}
    Text("收件箱").font(.headline).padding(.leading,5)
    if messages.isEmpty{
     VStack(spacing:12){
      Image(systemName:"tray.fill").font(.system(size:32)).foregroundStyle(.blue.gradient).frame(width:72,height:72).background(.blue.opacity(0.09),in:Circle())
      Text(query.isEmpty ? "查看邮件验证码":"暂无邮件").font(.headline)
-     Text(query.isEmpty ? "输入收件地址，无需添加密码记录":"收到新邮件后会显示在这里").font(.subheadline).foregroundStyle(.secondary)
+     Text(configured ? "收到新邮件后会显示在这里":"请在 NAS 配置域名收件服务").font(.subheadline).foregroundStyle(.secondary)
     }.frame(maxWidth:.infinity).padding(.vertical,44).panel()
    }
    ForEach(messages.indices,id:\.self){i in message(messages[i]).frame(maxWidth:.infinity,alignment:.leading).padding(16).panel()}
+  }.confirmationDialog("从 NAS 删除此邮件？",isPresented:Binding(get:{!removing.isEmpty},set:{if !$0{removing=""}}),titleVisibility:.visible){
+   Button("删除邮件",role:.destructive){deleting=removing}
+  }.task(id:deleting){
+   if !deleting.isEmpty{
+    do{_=try await v.send("/api/inbox/delete?id="+deleting,body:Data());detail="";retry+=1}
+    catch{status="删除失败，请重试"}
+    deleting=""
+   }
   }.task(id:retry){await poll()}.task(id:detail){
    if !detail.isEmpty{
     do{
