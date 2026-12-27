@@ -80,8 +80,9 @@ for i in 0 1 2 3 detail edit gate unlock;do
   adb exec-out cat /sdcard/ui.xml > page.xml
   grep -q Apple page.xml
   ! grep -q hello@example.com page.xml || exit 1
+  adb shell settings put secure show_ime_with_hard_keyboard 1
   python3 - <<'PY'
-import re,subprocess,xml.etree.ElementTree as ET
+import re,subprocess,xml.etree.ElementTree as ET,time,os
 def hit(label):
  nodes=[n for n in ET.parse('page.xml').iter() if n.get("content-desc")==label or n.get("text")==label]
  assert len(nodes)==1,label
@@ -100,6 +101,31 @@ assert "nas.example.com" not in dump()
 hit("密码")
 assert "hello@example.com" not in dump()
 print("PRIVACY_AND_SETTINGS_OK")
+def capture(name):
+ with open(os.path.join(os.environ["RUNNER_TEMP"],"shots",name+".png"),"wb") as img:
+  subprocess.run(["adb","exec-out","screencap","-p"],stdout=img,check=True)
+hit("生成器")
+assert "记录名称" in dump()
+hit("记录名称（可选）")
+time.sleep(2)
+subprocess.run(["adb","shell","input","text","draft202"],check=True)
+time.sleep(1)
+assert "draft202" in dump()
+capture("keyboard")
+if 'text="设置"' not in open("page.xml").read():
+ subprocess.run(["adb","shell","input","keyevent","4"],check=True)
+ time.sleep(2)
+ page=dump()
+ assert 'text="设置"' in page and "draft202" in page
+ capture("after-keyboard")
+ print("KEYBOARD_BACK_OK")
+else:
+ print("IME_NOT_VISIBLE")
+subprocess.run(["adb","shell","cmd","uimode","night","yes"],check=True)
+time.sleep(2)
+capture("dark")
+subprocess.run(["adb","shell","cmd","uimode","night","no"],check=True)
+time.sleep(2)
 PY
  fi
 done
