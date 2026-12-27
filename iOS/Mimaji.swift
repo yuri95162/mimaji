@@ -44,17 +44,15 @@ struct Gate:View{
     ScrollView{
      VStack(spacing:18){
       VStack(spacing:16){
-       Jewel(size:84).padding(.bottom,5)
+       Jewel(size:74).padding(.bottom,4)
        Text(title).font(.system(size:29,weight:.bold,design:.rounded))
        if adding{setup}else{login}
        if v.busy{ProgressView().tint(.blue)}
        if !v.message.isEmpty{Text(v.message).font(.footnote).foregroundColor(.red).multilineTextAlignment(.center)}
       }
-      .disabled(v.busy).padding(24).padding(.vertical,8)
-      .background(Color(uiColor:.secondarySystemGroupedBackground).opacity(0.67),in:RoundedRectangle(cornerRadius:34,style:.continuous))
-      .overlay(RoundedRectangle(cornerRadius:34,style:.continuous).stroke(.white.opacity(0.32)))
-      .shadow(color:.indigo.opacity(0.13),radius:30,y:16)
-      Text("密码集   ·   iOS 2.0.1").font(.caption).foregroundStyle(.secondary)
+      .disabled(v.busy).padding(22).padding(.vertical,12)
+      .panel(30)
+      Text("密码集   ·   iOS 2.0.2").font(.caption).foregroundStyle(.secondary)
      }.frame(maxWidth:420).padding(20).frame(maxWidth:.infinity,minHeight:geo.size.height)
     }.scrollDismissesKeyboard(.interactively)
    }.frame(width:geo.size.width,height:geo.size.height).clipped()
@@ -80,10 +78,10 @@ struct Gate:View{
   VStack(alignment:.leading,spacing:14){
    Text("首次连接后，会记住这台服务器。").font(.subheadline).foregroundStyle(.secondary)
    Text("服务器名称").font(.caption.bold()).foregroundStyle(.secondary)
-   TextField("我的 NAS",text:$name).modifier(InputCard())
+   TextField("",text:$name,prompt:Text("我的 NAS").foregroundColor(muted)).modifier(InputCard())
    Text("密码集 HTTPS 地址").font(.caption.bold()).foregroundStyle(.secondary)
    HStack{
-    TextField("粘贴域名或完整网址",text:$address,axis:.vertical).lineLimit(1...4).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+    TextField("",text:$address,prompt:Text("粘贴域名或完整网址").foregroundColor(muted),axis:.vertical).lineLimit(1...4).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
     PasteButton(payloadType:String.self){items in if let item=items.first{address=item}}.labelStyle(.iconOnly).buttonBorderShape(.capsule)
    }.modifier(InputCard())
    Button{
@@ -109,7 +107,7 @@ struct Gate:View{
     if !v.online{Text("离线只读 · "+snap.date.formatted()).font(.caption).foregroundStyle(.secondary)}
     HStack{
      if visible{TextField("主密码",text:$password).textInputAutocapitalization(.never).autocorrectionDisabled()}
-     else{SecureField("主密码",text:$password)}
+     else{SecureField("",text:$password,prompt:Text("主密码").foregroundColor(muted))}
      Button{visible.toggle()}label:{Image(systemName:visible ? "eye.slash":"eye")}.accessibilityLabel("显示或隐藏主密码")
     }.modifier(InputCard()).onSubmit{unlock()}
     Button{unlock()}label:{Label("解锁",systemImage:"lock.open.fill")}.buttonStyle(Primary()).disabled(password.isEmpty)
@@ -125,13 +123,13 @@ struct Gate:View{
  }
 }
 struct InputCard:ViewModifier{
- func body(content:Content)->some View{content.padding(14).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16))}
+ func body(content:Content)->some View{content.padding(15).background(Color(uiColor:.tertiarySystemFill),in:RoundedRectangle(cornerRadius:16))}
 }
 struct Primary:ButtonStyle{
  @Environment(\.isEnabled) var enabled
  func makeBody(configuration:Configuration)->some View{
   configuration.label.font(.headline).foregroundStyle(.white).frame(maxWidth:.infinity,minHeight:50)
-   .background(.blue.gradient,in:RoundedRectangle(cornerRadius:16)).opacity(enabled ? (configuration.isPressed ? 0.72:1):0.76)
+   .background(royal,in:RoundedRectangle(cornerRadius:16)).opacity(enabled ? (configuration.isPressed ? 0.72:1):0.76)
  }
 }
 

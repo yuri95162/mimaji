@@ -13,4 +13,4 @@ xcrun actool Resources.xcassets --compile "$app" --platform iphoneos --minimum-d
 test -s "$app/Assets.car"
 plutil -extract CFBundleIcons xml1 -o - "$app/Info.plist"
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 Vault.swift OTP.swift Native.swift Mimaji.swift -o "$app/Mimaji"
-zip -qr Mimaji-iOS-2.0.1-unsigned.ipa Payload
+zip -qr Mimaji-iOS-2.0.2-unsigned.ipa Payload

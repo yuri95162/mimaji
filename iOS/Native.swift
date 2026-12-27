@@ -4,6 +4,10 @@ import UIKit
 extension Dictionary where Key==String, Value==Any {
  func str(_ k:String)->String{self[k] as? String ?? ""}
  var title:String{[str("platform"),str("name"),str("user"),"未命名"].first{!$0.isEmpty}!}
+ var safeTitle:String{
+  let label=str("platform")
+  return label.isEmpty || label==str("user") || label.contains("@") ? (str("kind").isEmpty ? "账号":str("kind")):label
+ }
  var deleted:Bool{(self["trash"] as? NSNumber)?.int64Value ?? 0 > 0}
 }
 extension Vault {
@@ -31,25 +35,33 @@ func randomPass(_ count:Int,_ symbols:Bool=true)->String{
  return String((0..<count).map{_ in chars.randomElement()!})
 }
 
-private let blue=Color(red:0.13,green:0.39,blue:0.95)
-private let royal=LinearGradient(colors:[Color(red:0.22,green:0.63,blue:1),blue,.indigo],startPoint:.topLeading,endPoint:.bottomTrailing)
+let blue=Color(uiColor:UIColor{ c in c.userInterfaceStyle == .dark ? UIColor(red:0.43,green:0.72,blue:1,alpha:1):UIColor(red:0.09,green:0.32,blue:0.80,alpha:1) })
+let muted=Color(uiColor:UIColor{c in c.userInterfaceStyle == .dark ? UIColor(white:0.75,alpha:1):UIColor(red:0.32,green:0.37,blue:0.46,alpha:1)})
+let royal=LinearGradient(colors:[Color(red:0.06,green:0.37,blue:0.79),Color(red:0.13,green:0.23,blue:0.69),Color(red:0.32,green:0.22,blue:0.70)],startPoint:.topLeading,endPoint:.bottomTrailing)
 struct Sky:View {
  @Environment(\.colorScheme) var theme
  var body:some View{
-  let dark=theme == .dark
   ZStack{
    Color(uiColor:.systemGroupedBackground)
-   LinearGradient(colors:dark ? [Color.indigo.opacity(0.29),Color.cyan.opacity(0.05),.clear]:[Color(red:0.85,green:0.92,blue:1),Color(red:0.94,green:0.96,blue:1),Color(red:0.95,green:0.96,blue:0.99)],startPoint:.top,endPoint:.bottom)
-   RadialGradient(colors:[Color.cyan.opacity(0.14),.clear],center:.topLeading,startRadius:0,endRadius:300)
-   RadialGradient(colors:[Color.indigo.opacity(0.14),.clear],center:.topTrailing,startRadius:0,endRadius:320)
+   LinearGradient(colors:[blue.opacity(theme == .dark ? 0.16:0.055),.clear,.clear],startPoint:.top,endPoint:.bottom)
+   RadialGradient(colors:[.cyan.opacity(0.09),.clear],center:.topLeading,startRadius:0,endRadius:270)
   }.ignoresSafeArea()
  }
 }
+func site(_ s:String)->URL?{
+ let raw=s.trimmingCharacters(in:.whitespacesAndNewlines)
+ guard !raw.isEmpty,!raw.contains("\\"),raw.rangeOfCharacter(from:.whitespacesAndNewlines)==nil else{return nil}
+ let local=raw.range(of:#"^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)([:/?#]|$)"#,options:.regularExpression) != nil
+ let candidate=raw.contains("://") ? raw:(local ? "http://":"https://")+raw
+ guard let u=URL(string:candidate),let scheme=u.scheme?.lowercased(),["http","https"].contains(scheme),
+       let host=u.host,!host.isEmpty,u.user==nil,u.password==nil else{return nil}
+ return u
+}
 extension View{
- func panel(_ radius:CGFloat=23)->some View{
-  background(Color(uiColor:.secondarySystemGroupedBackground).opacity(0.90),in:RoundedRectangle(cornerRadius:radius,style:.continuous))
-   .overlay(RoundedRectangle(cornerRadius:radius,style:.continuous).stroke(Color.white.opacity(0.23),lineWidth:1).allowsHitTesting(false))
-   .shadow(color:.indigo.opacity(0.045),radius:9,y:4)
+ func panel(_ radius:CGFloat=20)->some View{
+  background(Color(uiColor:.secondarySystemGroupedBackground).opacity(0.96),in:RoundedRectangle(cornerRadius:radius,style:.continuous))
+   .overlay(RoundedRectangle(cornerRadius:radius,style:.continuous).stroke(Color.primary.opacity(0.035),lineWidth:1).allowsHitTesting(false))
+   .shadow(color:.black.opacity(0.025),radius:6,y:2)
  }
  func insetPage()->some View{
   padding(.horizontal,18).padding(.top,12).padding(.bottom,32).frame(maxWidth:650).frame(maxWidth:.infinity)
@@ -71,7 +83,7 @@ struct Waves:View{
 struct Jewel:View{
  var size:CGFloat=80
  var body:some View{
-  Image(systemName:"key.fill").font(.system(size:size*0.49,weight:.medium)).rotationEffect(.degrees(45)).foregroundColor(.white).frame(width:size,height:size)
+  Image(systemName:"key").font(.system(size:size*0.5,weight:.semibold)).rotationEffect(.degrees(45)).foregroundColor(.white).frame(width:size,height:size)
    .background(royal).overlay(Circle().fill(.white.opacity(0.15)).frame(width:size*1.45).offset(x:-size*0.32,y:-size*0.78))
    .clipShape(RoundedRectangle(cornerRadius:size*0.275,style:.continuous))
    .overlay(RoundedRectangle(cornerRadius:size*0.275,style:.continuous).stroke(.white.opacity(0.5)))
@@ -95,6 +107,7 @@ private enum Marks{
  }
 }
 struct Mark:View{
+ @EnvironmentObject var v:Vault
  let row:Row
  var size:CGFloat=44
  var body:some View{
@@ -103,7 +116,7 @@ struct Mark:View{
   Group{
    if let img=Marks.icon(row){Image(uiImage:img).resizable()}
    else if row.str("kind")=="生成的密码"{Image(systemName:"dice.fill").font(.title2).foregroundColor(.white).frame(width:size,height:size).background(royal)}
-   else{Text(String(row.title.prefix(1)).uppercased()).font(.system(size:size*0.45,weight:.semibold,design:.rounded)).foregroundColor(.white).frame(width:size,height:size).background(colors[idx].gradient)}
+   else{Text(String((v.shown ? row.title:row.safeTitle).prefix(1)).uppercased()).font(.system(size:size*0.45,weight:.semibold,design:.rounded)).foregroundColor(.white).frame(width:size,height:size).background(colors[idx].gradient)}
   }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:size*0.31,style:.continuous)).shadow(color:.black.opacity(0.08),radius:3,y:2)
  }
 }
@@ -125,6 +138,7 @@ struct Placeholder:View{
  }
 }
 struct CodeTile:View{
+ @EnvironmentObject var v:Vault
  let row:Row
  let copy:(String)->Void
  var body:some View{
@@ -133,7 +147,7 @@ struct CodeTile:View{
     let period=Int(URLComponents(string:row.str("totp"))?.queryItems?.first{$0.name=="period"}?.value ?? "") ?? 30
     Button{copy(code)}label:{
      HStack{
-      Text(String(code.prefix(code.count/2))+" "+String(code.suffix(code.count-code.count/2))).font(.system(size:30,weight:.semibold,design:.rounded)).monospacedDigit().tracking(1).minimumScaleFactor(0.65)
+      Text(v.shown ? String(code.prefix(code.count/2))+" "+String(code.suffix(code.count-code.count/2)):"••• •••").font(.system(size:30,weight:.semibold,design:.rounded)).monospacedDigit().tracking(1).minimumScaleFactor(0.65)
       Spacer()
       ZStack{
        Circle().stroke(.blue.opacity(0.12),lineWidth:3)
@@ -147,18 +161,31 @@ struct CodeTile:View{
  }
 }
 
+struct PrivacyControl:View{
+ @EnvironmentObject var v:Vault
+ var body:some View{
+  Button{v.shown.toggle();v.lastAction=Date()}label:{
+   Image(systemName:v.shown ? "eye":"eye.slash").font(.system(size:18,weight:.medium))
+    .foregroundColor(v.shown ? blue:.primary).frame(width:44,height:44)
+    .background(Color(uiColor:.secondarySystemGroupedBackground).opacity(0.92),in:Circle())
+  }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
+ }
+}
 struct NativeLibrary:View {
  @EnvironmentObject var v:Vault
  @State private var tab=0
  @State private var filter="全部"
  @State private var query=""
  @State private var draft:Draft?
- @State private var shown=false
+ @State private var purge=false
+ @State private var logs=false
+ @State private var showDraft=false
+ @FocusState private var naming:Bool
  @State private var copied=false
  @State private var generated=randomPass(20)
  @State private var count=20
  @State private var label=""
- @State private var last=Date()
+
  @AppStorage("quick") var quick=false
  var tag:String{v.snapshot?.tag ?? ""}
  var rows:[Row]{v.entries.filter{r in
@@ -180,27 +207,26 @@ struct NativeLibrary:View {
  @State private var symbols=true
  @State private var sort=false
  @AppStorage("serverName") var serverName="我的 NAS"
- var groups:[String]{Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !["全部","收藏","回收站"].contains($0)})).sorted()}
+ var groups:[String]{Array(Set(v.entries.filter{!$0.deleted}.map{$0.str("group")}.filter{!$0.isEmpty && !["全部","收藏","回收站"].contains($0)})).sorted()}
  var visibleGroups:[String]{["全部","收藏"] + (filter=="回收站" ? ["回收站"]:[]) + groups}
  var results:[Row]{sort ? rows.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending}:rows}
- var eye:some View{
-  Button{shown.toggle()}label:{Image(systemName:shown ? "eye":"eye.slash").frame(width:44,height:44)}.accessibilityLabel("切换密码显示")
- }
+ var eye:some View{PrivacyControl()}
  func header(_ name:String)->some View{
   HStack(spacing:6){
-   Text(name).font(.system(size:31,weight:.bold)).tracking(-0.8).lineLimit(1).minimumScaleFactor(0.76)
-   Spacer()
+   Text(name).font(.system(size:30,weight:.bold)).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.7)
+   Spacer(minLength:2)
    if tab==0{
     Menu{
      Button{sort.toggle()}label:{Label(sort ? "恢复原顺序":"按名称排序",systemImage:"arrow.up.arrow.down")}
      Button{filter="回收站";query=""}label:{Label("回收站",systemImage:"trash")}
-     Button{v.perform{try await v.load()}}label:{Label("立即同步",systemImage:"arrow.triangle.2.circlepath")}
-     Button{v.lock()}label:{Label("锁定",systemImage:"lock")}
-    }label:{Image(systemName:"ellipsis").font(.headline).frame(width:44,height:44).background(.regularMaterial,in:Circle())}
-    Button{draft=Draft(row:fresh(),tag:tag)}label:{Image(systemName:"plus").font(.title3.bold()).foregroundColor(.white).frame(width:44,height:44).background(royal,in:Circle()).shadow(color:blue.opacity(0.22),radius:7,y:4)}.disabled(!v.online).accessibilityLabel("新建密码")
-   }else if tab==2{eye.background(.regularMaterial,in:Circle())}
-   else if tab==3{Button{v.perform{try await v.load()}}label:{Image(systemName:"arrow.clockwise").frame(width:44,height:44).background(.regularMaterial,in:Circle())}.accessibilityLabel("同步").disabled(v.busy)}
-   else{Button{v.lock()}label:{Image(systemName:"lock").frame(width:44,height:44).background(.regularMaterial,in:Circle())}.accessibilityLabel("锁定")}
+     Button{sync()}label:{Label("立即同步",systemImage:"arrow.triangle.2.circlepath")}
+     Button{v.lock()}label:{Label("立即锁定",systemImage:"lock")}
+    }label:{Image(systemName:"ellipsis").frame(width:42,height:44)}.accessibilityLabel("更多")
+   }
+   eye
+   if tab==0 && filter != "回收站"{
+    Button{draft=Draft(row:fresh(),tag:tag)}label:{Image(systemName:"plus").font(.system(size:19,weight:.semibold)).foregroundColor(.white).frame(width:42,height:42).background(royal,in:Circle())}.disabled(!v.online || v.busy).accessibilityLabel("新建密码")
+   }
   }.foregroundStyle(.primary)
  }
  func rowView(_ r:Row)->some View{
@@ -210,11 +236,11 @@ struct NativeLibrary:View {
      Mark(row:r)
      VStack(alignment:.leading,spacing:4){
       HStack(spacing:5){
-       Text(r.title).font(.system(size:17,weight:.semibold)).lineLimit(1)
+       Text(v.shown ? r.title:r.safeTitle).font(.system(size:17,weight:.semibold)).lineLimit(1)
        if r["fav"] as? Bool==true{Image(systemName:"star.fill").font(.caption2).foregroundColor(.orange)}
       }
       let sub=[r.str("user"),r.str("name"),r.str("group"),r.str("kind")].first{!$0.isEmpty && $0 != r.title} ?? ""
-      if !sub.isEmpty{Text(sub).foregroundStyle(.secondary).font(.system(size:14)).lineLimit(1)}
+      if !sub.isEmpty{Text(v.shown ? sub:"••••••••").foregroundStyle(muted).font(.system(size:14)).lineLimit(1)}
      }
      Spacer(minLength:2)
     }.frame(minHeight:72).contentShape(Rectangle())
@@ -245,7 +271,7 @@ struct NativeLibrary:View {
   Button{copy(value)}label:{
    HStack{VStack(alignment:.leading,spacing:6){
     Text(title).font(.caption).foregroundStyle(.secondary)
-    Text(secret && !shown ? "••••••••••••":value).font(secret ? .body.monospaced():.body).multilineTextAlignment(.leading)
+    Text(!v.shown ? "••••••••••••":value).font(secret ? .body.monospaced():.body).multilineTextAlignment(.leading)
    };Spacer();Image(systemName:"doc.on.doc").foregroundStyle(.secondary)}
    .padding(16).contentShape(Rectangle())
   }.buttonStyle(.plain)
@@ -255,11 +281,11 @@ struct NativeLibrary:View {
    ScrollView{
     VStack(spacing:18){
      Mark(row:r,size:72)
-     Text(r.title).font(.title2.bold()).multilineTextAlignment(.center)
+     Text(v.shown ? r.title:r.safeTitle).font(.title2.bold()).multilineTextAlignment(.center)
      HStack(spacing:14){
       Button{var a=r;a["fav"]=r["fav"] as? Bool != true;a["changed"]=stamp();v.write(a,tag){}}label:{Image(systemName:r["fav"] as? Bool==true ? "star.fill":"star").foregroundColor(.orange).frame(width:46,height:46).panel(24)}.disabled(!v.online)
-      eye.panel(24)
-      if let url=URL(string:r.str("link")),["https","http"].contains(url.scheme),url.host != nil,url.user==nil{Link(destination:url){Image(systemName:"arrow.up.right").frame(width:46,height:46).panel(24)}}
+      
+      if let url=site(r.str("link")){Link(destination:url){Image(systemName:"arrow.up.right").frame(width:46,height:46).panel(24)}}
      }
      VStack(spacing:0){
       let keys=["user","pass","name","group","link","note","expires","tags","state"].filter{!r.str($0).isEmpty}
@@ -278,16 +304,15 @@ struct NativeLibrary:View {
      Button{trash(r)}label:{Label(r.deleted ? "恢复记录":"移入回收站",systemImage:r.deleted ? "arrow.uturn.backward":"trash").frame(maxWidth:.infinity,minHeight:50)}.foregroundColor(r.deleted ? .blue:.red).panel().disabled(!v.online)
     }.insetPage()
    }.background(Sky()).navigationTitle("账号详情").navigationBarTitleDisplayMode(.inline)
-    .toolbar{Button("编辑"){draft=Draft(row:r,tag:tag)}.disabled(!v.online)}
-    .onDisappear{shown=false}
+    .toolbar{ToolbarItemGroup(placement:.navigationBarTrailing){eye;Button("编辑"){draft=Draft(row:r,tag:tag)}.disabled(!v.online || v.busy)}}
   }
  }
  var home:some View{
-  VStack(spacing:15){
+  VStack(spacing:13){
    header("密码集")
    HStack(spacing:9){
     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-    TextField("搜索账号、名称或网站",text:$query).autocorrectionDisabled().textInputAutocapitalization(.never)
+    TextField("",text:$query,prompt:Text("搜索账号、名称或网站").foregroundColor(muted)).autocorrectionDisabled().textInputAutocapitalization(.never)
     if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}}
    }.padding(.horizontal,15).frame(height:47).panel(17)
    ScrollView(.horizontal,showsIndicators:false){
@@ -305,7 +330,15 @@ struct NativeLibrary:View {
     }
    }
    let items=results
-   if items.isEmpty{Placeholder(icon:"magnifyingglass",title:"暂无记录",hint:query.isEmpty ? "点右上角加号创建一条记录":"试试其他名称或账号")}
+   HStack{
+    Text(filter=="回收站" ? "回收站" : "密码记录").foregroundStyle(muted)
+    Text("\(items.count)").monospacedDigit().foregroundStyle(muted)
+    Spacer()
+    if filter=="回收站"{
+     Button("清空回收站",role:.destructive){purge=true}.disabled(!v.online || v.busy || !query.isEmpty || items.isEmpty)
+    }
+   }.font(.subheadline.weight(.medium)).padding(.horizontal,4)
+   if items.isEmpty{Placeholder(icon:"magnifyingglass",title:"暂无记录",hint:query.isEmpty ? (filter=="回收站" ? "已移除的记录会保留在这里":"点右上角加号创建一条记录"):"试试其他名称或账号")}
    else{records(items)}
   }
  }
@@ -326,10 +359,11 @@ struct NativeLibrary:View {
  var generator:some View{
   VStack(spacing:16){
    header("密码生成器")
+   Group{
    VStack(alignment:.leading,spacing:16){
     HStack{Label("随机密码",systemImage:"key.fill").font(.subheadline.weight(.medium));Spacer()
      Button{roll()}label:{Image(systemName:"arrow.clockwise").frame(width:40,height:40).background(.white.opacity(0.18),in:Circle())}.accessibilityLabel("重新生成")}
-    Text(shown ? generated:"•••• •••• •••• ••••").font(.system(size:21,weight:.semibold,design:.monospaced)).lineLimit(nil).fixedSize(horizontal:false,vertical:true).frame(minHeight:42).privacySensitive()
+    Text(v.shown ? generated:"•••• •••• •••• ••••").font(.system(size:21,weight:.semibold,design:.monospaced)).lineLimit(nil).fixedSize(horizontal:false,vertical:true).frame(minHeight:42).privacySensitive()
     Button{copy(generated)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
    }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
    VStack(spacing:10){
@@ -339,52 +373,91 @@ struct NativeLibrary:View {
     Toggle("包含特殊符号",isOn:$symbols).onChange(of:symbols){_ in roll()}
    }.padding(18).panel()
    HStack{
-    TextField("记录名称（可选）",text:$label).submitLabel(.done)
+    VStack(alignment:.leading,spacing:4){
+     Text("记录名称").font(.caption.weight(.medium)).foregroundColor(muted)
+     TextField("",text:$label,prompt:Text("可选").foregroundColor(muted)).focused($naming).submitLabel(.done).onSubmit{naming=false}
+    }
     Button("保存"){
      var r=fresh("生成的密码");r["platform"]=label.isEmpty ? "随机密码":label;r["pass"]=generated;r["changed"]=stamp()
-     v.write(r,tag){label="";roll()}
+     naming=false;v.write(r,tag){label="";roll()}
     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
-   }.padding(14).panel(19)
+   }.padding(14).panel(19).id("saveGenerator")
+   }.disabled(v.busy)
    if !rows.isEmpty{Text("已保存 · \(rows.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(rows)}
   }
  }
+ func sync(){v.perform{try await v.load()}}
+ func changeTimeout(_ value:Int){
+  guard var obj=v.data else{return}
+  obj["timeout"]=value
+  let base=tag
+  v.perform{try await v.save(obj,base:base)}
+ }
+ func clearTrash(){
+  guard var obj=v.data else{return}
+  obj["rows"]=v.entries.filter{!$0.deleted}
+  let base=tag
+  v.perform{try await v.save(obj,base:base);filter="全部"}
+ }
+ @ViewBuilder func option(_ icon:String,_ tint:Color,_ text:String,_ value:String="")->some View{
+  HStack(spacing:12){
+   SymbolTile(name:icon,color:tint)
+   Text(text).foregroundColor(.primary)
+   Spacer()
+   if !value.isEmpty{Text(value).font(.subheadline).foregroundColor(muted)}
+   Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundColor(muted)
+  }.contentShape(Rectangle()).frame(minHeight:54)
+ }
  var settings:some View{
-  VStack(spacing:18){
-   header("我的")
-   HStack(spacing:14){
-    Jewel(size:57)
-    VStack(alignment:.leading,spacing:6){
-     Text(serverName).font(.title3.bold())
-     Text("\(v.entries.filter{!$0.deleted}.count) 条记录").font(.subheadline).foregroundStyle(.secondary)
-    };Spacer()
-    Label(v.online ? "已连接":"离线",systemImage:v.online ? "checkmark.icloud.fill":"icloud.slash").font(.caption.bold()).foregroundColor(v.online ? .green:.orange)
-   }.padding(18).panel()
-   VStack(spacing:14){
-    HStack{SymbolTile(name:"externaldrive.fill");Text("服务器");Spacer();Text(v.host).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).multilineTextAlignment(.trailing)}
-
-   }.padding(17).panel()
-   VStack(spacing:14){
-    HStack{SymbolTile(name:"faceid",color:.indigo)
-     Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable()}}else{Quick.forget()}}))}
-    Divider()
-    HStack{SymbolTile(name:"timer",color:.orange);Text("自动锁定");Spacer();Text("\(v.data?["timeout"] as? Int ?? 5) 分钟").foregroundStyle(.secondary)}
-   }.padding(17).panel()
-   Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:54)}.panel(19)
-   Text("密码集  ·  2.0.1").font(.caption).foregroundStyle(.secondary)
+  VStack(alignment:.leading,spacing:15){
+   header("设置")
+   VStack(alignment:.leading,spacing:13){
+    HStack{
+     Image(systemName:"externaldrive.connected.to.line.below").font(.title2)
+     Text(serverName).font(.title3.bold()).lineLimit(1)
+     Spacer()
+     Label(v.online ? "已连接":"只读",systemImage:v.online ? "checkmark.circle.fill":"icloud.slash").font(.caption.bold())
+    }
+    Text(v.shown ? v.host:"••••••••").font(.subheadline).lineLimit(2)
+    Divider().overlay(.white.opacity(0.3))
+    HStack{
+     Text("\(v.entries.filter{!$0.deleted}.count) 条记录").font(.subheadline)
+     Spacer()
+     Button{sync()}label:{Label("立即同步",systemImage:"arrow.triangle.2.circlepath").font(.subheadline.bold()).padding(.horizontal,14).frame(height:38).background(.white.opacity(0.16),in:Capsule())}.disabled(v.busy)
+    }
+   }.foregroundColor(.white).padding(19).background(Waves()).clipShape(RoundedRectangle(cornerRadius:23))
+   Text("安全").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
+   VStack(spacing:0){
+    HStack(spacing:12){SymbolTile(name:"faceid",color:.indigo)
+     Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable()}}else{Quick.forget()}})).disabled(v.busy)
+    }.frame(minHeight:56)
+    Divider().padding(.leading,44)
+    Menu{
+     ForEach([1,5,10,15,30],id:\.self){m in Button("\(m) 分钟"){changeTimeout(m)}}
+    }label:{option("timer",.orange,"自动锁定","\(v.data?["timeout"] as? Int ?? 5) 分钟")}.disabled(!v.online || v.busy)
+   }.padding(.horizontal,16).panel()
+   Text("密码库").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
+   VStack(spacing:0){
+    Button{query="";filter="回收站";tab=0}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
+    Divider().padding(.leading,44)
+    Button{logs=true}label:{option("list.bullet.rectangle",.teal,"本机活动","本次运行")}
+    Divider().padding(.leading,44)
+    Button{v.lock()}label:{option("externaldrive",blue,"管理服务器","锁定后管理")}
+   }.padding(.horizontal,16).panel()
+   Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
+   Text("密码集  ·  2.0.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity)
   }
  }
-
-
  var dock:some View{
   HStack(spacing:0){
    ForEach(0..<4,id:\.self){i in
     let on=tab==i
     Button{
-     withAnimation(.easeOut(duration:0.18)){tab=i;shown=false}
+     withAnimation(.easeOut(duration:0.18)){naming=false;tab=i}
     }label:{
      VStack(spacing:4){
-      Image(systemName:["key","timer","dice","person"][i]).font(.system(size:20,weight:on ? .semibold:.regular)).frame(height:23)
-      Text(["密码","验证码","生成器","我的"][i]).font(.system(size:12,weight:on ? .semibold:.medium))
+      Image(systemName:["key","timer","dice","gearshape"][i]).font(.system(size:20,weight:on ? .semibold:.regular)).frame(height:23)
+      Text(["密码","验证码","生成器","设置"][i]).font(.system(size:12,weight:on ? .semibold:.medium))
      }.foregroundColor(on ? .blue:.secondary).frame(maxWidth:.infinity,minHeight:55)
       .background(Color.blue.opacity(on ? 0.11:0),in:Capsule())
     }.accessibilityAddTraits(on ? .isSelected:[])
@@ -395,29 +468,55 @@ struct NativeLibrary:View {
  }
  var body:some View{
   NavigationStack(path:$path){
+   ScrollViewReader{proxy in
    ScrollView{
     Group{
      switch tab{case 0:home;case 1:codes;case 2:generator;default:settings}
     }.insetPage()
    }.id(tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
     .safeAreaInset(edge:.bottom,spacing:0){if !keyboard{dock}}
+    .onChange(of:naming){on in
+     if on{DispatchQueue.main.asyncAfter(deadline:.now()+0.36){if naming{withAnimation{proxy.scrollTo("saveGenerator",anchor:.bottom)}}}}
+    }
+   }
     .background(Sky()).toolbar(.hidden,for:.navigationBar)
     .navigationDestination(for:String.self){id in detail(id).toolbar(.visible,for:.navigationBar)}
   }
   .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillShowNotification)){_ in keyboard=true}
   .onReceive(NotificationCenter.default.publisher(for:UIResponder.keyboardWillHideNotification)){_ in keyboard=false}
+  .confirmationDialog("清空回收站？",isPresented:$purge,titleVisibility:.visible){
+   Button("永久删除回收站全部记录",role:.destructive){clearTrash()}
+   Button("取消",role:.cancel){}
+  }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
+  .sheet(isPresented:$logs){
+   NavigationStack{List(v.events.indices,id:\.self){i in Text(v.events[i]).font(.subheadline)}.navigationTitle("本机活动").toolbar{Button("完成"){logs=false}}}
+  }
+  .onAppear{showDraft=v.resumeDraft() != nil}
+  .alert("恢复未保存的编辑？",isPresented:$showDraft){
+   Button("继续编辑"){draft=v.resumeDraft()}
+   Button("丢弃",role:.destructive){v.pending=nil}
+  }
   .sheet(item:$draft,onDismiss:{keyboard=false}){d in Editor(d:d)}
   .overlay(alignment:.bottom){
    if copied || !v.message.isEmpty || !v.online{
     Text(copied ? "已复制":(!v.message.isEmpty ? v.message:"离线只读")).font(.footnote.bold()).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial,in:Capsule()).padding(.bottom,66).allowsHitTesting(false)
    }
   }
-  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in last=Date()})
+  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Date()})
+  .onChange(of:query){_ in v.lastAction=Date()}
+  .onChange(of:label){_ in v.lastAction=Date()}
+  .task(id:v.message){
+   let value=v.message
+   if !value.isEmpty && v.online{
+    try? await Task.sleep(nanoseconds:3_500_000_000)
+    if !Task.isCancelled && v.message==value{v.message=""}
+   }
+  }
   .task{while !Task.isCancelled{
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
-   if Date().timeIntervalSince(last)>Double(v.data?["timeout"] as? Int ?? 5)*60{v.lock();return}
-   if draft==nil && !v.busy && v.online{v.perform{try await v.load(silent:true)}}
+   if Date().timeIntervalSince(v.lastAction)>Double(v.data?["timeout"] as? Int ?? 5)*60{v.lock();return}
+   if draft==nil && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
   }}
  }
 }
@@ -427,41 +526,39 @@ struct Editor:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
  @State var d:Draft
- @State var visible=false
  var body:some View{
   NavigationStack{
    Form{
     Section{HStack{Spacer();Mark(row:d.row,size:62);Spacer()}}.listRowBackground(Color.clear)
     Section("登录信息"){ForEach(["platform","name","user","pass","link"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0})
+     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(names[k]!).font(.caption).foregroundStyle(.secondary)
-      if (k=="pass" || k=="totp") && !visible{SecureField(names[k]!,text:text)}
+      if k != "platform" && !v.shown{SecureField(names[k]!,text:text)}
       else{TextField(names[k]!,text:text,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
-    Toggle("显示密码和密钥",isOn:$visible)
-    Button("生成随机密码"){d.row["pass"]=randomPass(20)}
+    Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
     }
     Section("分类与补充"){
     ForEach(["group","totp","note","tags"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0})
-     if k=="totp" && !visible{SecureField(names[k]!,text:text)}
+     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+     if k != "group" && !v.shown{SecureField(names[k]!,text:text)}
      else{TextField(names[k]!,text:text,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()}
     }
-    Menu("选择已有分组"){ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g}}}
+    Menu("选择已有分组"){ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
     }
     if !v.message.isEmpty{Text(v.message).foregroundColor(.red)}
-   }.scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
-    ToolbarItem(placement:.cancellationAction){Button("取消"){close()}}
-    ToolbarItem(placement:.confirmationAction){Button("保存"){
+   }.disabled(v.busy).scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
+    ToolbarItem(placement:.cancellationAction){Button("取消"){v.pending=nil;close()}.disabled(v.busy)}
+    ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
      if let old=v.entries.first(where:{$0.identity==row.identity})?.str("pass"),!old.isEmpty,old != row.str("pass"){
       row["history"]=[["name":"历史密码","value":old,"secret":true] as Row]+(row["history"] as? [Row] ?? [])
      }
-     v.write(row,d.tag){close()}
+     v.write(row,d.tag){v.pending=nil;close()}
     }.disabled(v.busy || !v.online || d.row.title=="未命名")}
    }
-  }.interactiveDismissDisabled()
+  }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Date()})
  }
 }
 

@@ -36,6 +36,15 @@ Path("Audit.swift").write_text(s[:start]+'''
      list.append(r)
     }
     store.data=["rows":list];store.online=true
+    precondition(site("192.0.2.2:1234")?.scheme=="http")
+    precondition(site("example.com")?.scheme=="https")
+    precondition(site("https://user:pass@example.com")==nil)
+    store.shown=shot=="1" || shot=="detail"
+    if shot=="0"{
+     store.checkpoint(list[0],tag:"demo")
+     precondition(store.resumeDraft()?.row.identity=="0")
+     store.pending=nil
+    }
     store.host="https://nas.example.com"
     UserDefaults.standard.set(shot,forKey:"ready")
     UserDefaults.standard.set("SIM_OK",forKey:"audit")
@@ -68,9 +77,10 @@ for n in {1..50}; do
      if [ "$(plutil -extract ready raw -o - "$data/Library/Preferences/cn.mimaji.audit.plist" 2>/dev/null || true)" = "$shot" ];then break; fi
      sleep 1
     done
-    sleep 7
+    test "$(plutil -extract ready raw -o - "$data/Library/Preferences/cn.mimaji.audit.plist")" = "$shot"
+    sleep 3
     xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/$shot.png"
-    if [ "$shot" == 1 ];then sleep 7; xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/otp.png";fi
+    if [ "$shot" == 1 ];then sleep 3; xcrun simctl io "$target" screenshot "$RUNNER_TEMP/shots/otp.png";fi
   done
   exit 0
  fi

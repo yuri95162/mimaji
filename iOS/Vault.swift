@@ -78,11 +78,30 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  private var key=Data()
  private var generation=0
  private let session=URLSession(configuration:.default,delegate:NoRedirect(),delegateQueue:nil)
+ @Published var shown=false
+ @Published var events=[String]()
+ @Published var lastSync:Date?
+ @Published var conflict=false
+ var lastAction=Date()
+ var pending:(box:Box,tag:String)?
+ func event(_ name:String){
+  events.insert(Date().formatted(date:.omitted,time:.standard)+"   "+name,at:0)
+  events=Array(events.prefix(60))
+ }
+ func checkpoint(_ row:Row,tag:String){
+  guard open,let old=snapshot,tag==old.tag else{return}
+  if let sealed=try? old.box.encrypt(["rows":[row]],key){pending=(sealed,tag)}
+ }
+ func resumeDraft()->Draft?{
+  guard let saved=pending,saved.tag==snapshot?.tag,
+        let obj=try? saved.box.decrypt(key),let row=(obj["rows"] as? [Row])?.first else{return nil}
+  return Draft(row:row,tag:saved.tag)
+ }
  var sessionID=UUID()
  var open:Bool{data != nil}
- func lock(){sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
+ func lock(){shown=false;sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
  func reset(){
-  lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
+  pending=nil;events=[];lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
   try? FileManager.default.removeItem(at:Snapshot.file)
   HTTPCookieStorage.shared.cookies?.forEach{HTTPCookieStorage.shared.deleteCookie($0)}
   host=""; UserDefaults.standard.removeObject(forKey:"host")
@@ -105,7 +124,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   UserDefaults.standard.set(next,forKey:"host")
  }
  func perform(_ block:@escaping @MainActor () async throws->Void){
-  guard !busy else{return}
+  guard !busy else{message="正在同步，请稍后重试";return}
   busy=true;message=""
   Task{defer{busy=false};do{try await block()}catch let error as URLError{
    switch error.code{
@@ -129,7 +148,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   switch h.statusCode{
   case 200,204,304:return (bytes,h)
   case 401:needsCode=true;online=false;throw Issue("请验证设备访问码")
-  case 412:online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
+  case 412:conflict=true;online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
   case 429:throw Issue("尝试过多，请稍后再试")
   default:throw Issue("服务返回 HTTP \(h.statusCode)")
   }
@@ -137,35 +156,35 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func load(code:String?=nil,silent:Bool=false)async throws{
   let g=generation
   if !open,snapshot==nil,let bytes=try? Data(contentsOf:Snapshot.file),let cache=try? JSONDecoder().decode(Snapshot.self,from:bytes),cache.host==host{snapshot=cache}
-  if !silent{online=false}
+  if !silent{event("请求同步")}
   var received=false
   defer{if !received && g==generation{online=false}}
   if let code=code{_=try await send("/api/connect",body:Data(code.trimmingCharacters(in:.whitespacesAndNewlines).utf8))}
   let (bytes,h)=try await send("/api/vault")
   guard g==generation else{return}
   if h.statusCode==304,snapshot != nil{
-   received=true;needsCode=false;online=true;return
+   received=true;needsCode=false;online=true;lastSync=Date();conflict=false;return
   }
   guard let tag=h.value(forHTTPHeaderField:"ETag"),!bytes.isEmpty else{throw Issue("请确认已在网页端创建密码库")}
   let box=try JSONDecoder().decode(Box.self,from:bytes)
   if let prev=snapshot,prev.box.salt != box.salt{
-   Quick.forget();try? FileManager.default.removeItem(at:Snapshot.file);lock()
+   pending=nil;Quick.forget();try? FileManager.default.removeItem(at:Snapshot.file);lock()
   }
   if open && tag != snapshot?.tag{data=try box.decrypt(key)}
   snapshot=Snapshot(host:host,tag:tag,box:box,date:Date())
-  received=true;needsCode=false;online=true
+  received=true;needsCode=false;online=true;lastSync=Date();conflict=false
   if open{cache()}
  }
  func cache(){
-  do{try JSONEncoder().encode(snapshot).write(to:Snapshot.file,options:[.atomic,.completeFileProtection])}catch{message="缓存写入失败"}
+  do{try JSONEncoder().encode(snapshot).write(to:Snapshot.file,options:[.atomic,.completeFileProtection])}catch{message="服务器已同步，本机离线副本未更新"}
  }
  func unlock(_ password:String?)async throws{
   guard let box=snapshot?.box else{return}
   let g=generation
   let k=try await Task.detached{try password.map{try box.derive($0)} ?? Quick.read()}.value
-  let obj=try box.decrypt(k)
+  let obj=try await Task.detached{try box.decrypt(k)}.value
   guard g==generation else{return}
-  data=obj;key=k
+  data=obj;key=k;shown=false;lastAction=Date();event("已解锁")
   if online{cache()}
  }
  func enable()throws{guard open else{return};try Quick.enable(key)}
@@ -173,13 +192,15 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   guard open,online,let old=snapshot,old.tag==base,obj["rows"] is [Row] else{throw Issue("请重新同步后再保存")}
   var source=old.box
   if let salt=newSalt{source.salt=salt}
-  let box=try source.encrypt(obj,newKey ?? key)
   let g=generation
+  let input=source,k=newKey ?? key
+  let box=try await Task.detached{try input.encrypt(obj,k)}.value
+  guard g==generation else{throw Issue("已锁定，请核对保存结果")}
   let (_,h)=try await send("/api/vault",body:JSONEncoder().encode(box),tag:base)
   guard g==generation,let tag=h.value(forHTTPHeaderField:"ETag") else{throw Issue("请重新连接并核对保存结果")}
   if let k=newKey{Quick.forget();key=k}
   snapshot=Snapshot(host:host,tag:tag,box:box,date:Date())
-  data=obj;cache()
+  data=obj;lastSync=Date();event("已保存更改");message="已保存";cache()
  }
  func change(_ current:String,_ next:String,base:String)async throws{
   guard let snap=snapshot,let obj=data,next.count>=12 else{throw Issue("新密码至少 12 个字符")}
