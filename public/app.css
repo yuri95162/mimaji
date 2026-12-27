@@ -2201,3 +2201,12 @@ dialog #notice {
 .mailBody{white-space:pre-wrap;line-height:1.65;font-size:14px;border-top:1px solid var(--line);padding-top:14px}
 @media(max-width:930px){.inboxWorkspace .inboxPane{grid-column:1/-1}}
 @media(max-width:760px){.mailCompose,.mailItem.card{padding:16px;border-radius:21px}.mailQuery .primary{padding:0 17px}.mailQuery input{font-size:16px}.mailQuery input::placeholder{font-size:14px}}
+
+.verifySwitch button{min-height:48px}
+.quickToken{margin:8px 4px 16px;background:#ffffffdf;border-radius:22px;padding:17px;box-shadow:var(--shade)}
+.quickToken h3{margin:0 0 14px;font-size:17px}
+.quickToken input{width:100%;border:0;background:#718bc015;border-radius:14px;padding:14px;margin-bottom:12px;font-size:16px}
+.quickToken button.primary{min-height:48px;border-radius:15px}
+.quickToken .row{gap:8px;margin:10px 0}
+.quickToken strong{font-size:25px;letter-spacing:.045em;color:#2461d5;font-variant-numeric:tabular-nums}
+.mailItem .danger{color:#c43646;margin-left:15px}

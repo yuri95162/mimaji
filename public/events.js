@@ -227,11 +227,28 @@ async function run(a, v, b) {
   const patch = (p, msg, after) =>
     commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p } : x)) }, msg, after);
   switch (a) {
-    case 'clearMail': stopMail(); drawInbox(); $('#mailAddress').focus(); return;
-    case 'useMail': $('#mailAddress').value=v; return queryMail();
-    case 'refreshMail': $('#mailAddress').value=currentMail?.address || $('#mailAddress').value; return queryMail();
-    case 'mailCode': return openMail(db.rows.find(x=>x.uid===v));
-    case 'queryMail': return queryMail();
+    case 'previewToken':return previewToken();
+    case 'clearToken':$('#tokenSeed').value='';$('#tokenTitle').value='';$('#tokenPreview').hidden=true;return;
+    case 'copyToken':return copy(await otp(val('tokenSeed').trim()));
+    case 'saveToken':{
+      const totp=val('tokenSeed').trim(),platform=val('tokenTitle').trim();
+      if(!platform)return toast('请填写记录名称');
+      if($('#tokenPreview').hidden||totp.length<8)return toast('请先查询动态口令');
+      otpConfig(totp);
+      if(db.rows.some(x=>!x.trash&&x.totp===totp))return toast('此密钥已保存');
+      const row={...empty(),totp,platform,changed:now()};
+      return commit({...db,rows:[row,...db.rows]},'动态口令已保存',()=>{selected=row.uid;q='';});
+    }
+    case 'singleLookup':if(val('singleAddress').trim())return queryMail(val('singleAddress').trim());return;
+    case 'refreshMail':return queryMail();
+    case 'mailCode':return go('mail');
+    case 'deleteMail':{
+      if(!confirm('从 NAS 删除这封邮件？所有设备都将同步移除。'))return;
+      const panel=currentMail;
+      await request('inbox/delete?id='+encodeURIComponent(v),'POST');
+      if(panel===currentMail){queryMail();toast('已删除邮件');}
+      return;
+    }
     case 'copyMail': return currentMail?.copy(v);
     case 'mailDetail': currentMail?.detail(v,b); return;
     case 'showEventLog': return showEventLog();

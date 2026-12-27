@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS mimaji_queue (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ recipient TEXT NOT NULL,
+ sender TEXT NOT NULL,
+ subject TEXT NOT NULL,
+ body TEXT NOT NULL,
+ code TEXT NOT NULL,
+ received TEXT NOT NULL
+);

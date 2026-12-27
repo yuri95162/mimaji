@@ -2,7 +2,7 @@ const navItems = [
   ['all', 'KeyRound', '全部密码', '#237bff'],
   ['fav', 'Star', '个人收藏', '#ff9c00'],
   ['otp', 'Timer', '2FA 动态口令', '#8661f9'],
-  ['mail','Envelope','邮箱取码','#267cff'],
+  ['mail','Envelope','邮箱收件','#267cff'],
   ['risk', 'ShieldAlert', '安全检查', '#f06949'],
   ['trash', 'Trash2', '回收站', '#858b99'],
 ];
@@ -149,6 +149,17 @@ function drawList() {
         (mobile.matches
           ? mobileEmpty()
           : `<div class="empty">${I(q ? 'SearchX' : 'Inbox', 36)}<h3>${q ? '没有匹配的账号' : mode === 'all' ? '开始使用密码集' : mode === 'risk' ? '暂无待检查项' : '这里还没有记录'}</h3>${q ? action('clear', '清空搜索', 'quiet') : mode === 'all' ? action('add', '添加第一条密码', 'primary', 'Plus') + action('backup', '从钥集导入', 'quiet', 'FileUp') : action('mode', '全部密码', 'quiet', '', 'all')}</div>`);
+  if(mode==='otp'){
+    const records=$('#records');
+    if(!list.length) records.replaceChildren();
+    records.insertAdjacentHTML('afterbegin','<section class="quickToken"><h3>动态口令查询</h3>'+
+      '<input id="tokenSeed" type="password" autocomplete="off" spellcheck="false" aria-label="验证码密钥" placeholder="密钥或 otpauth:// 链接">'+
+      action('previewToken','查询动态口令','primary wide','Timer')+
+      '<div id="tokenPreview" hidden><div class="row"><strong class="grow"></strong><small></small>'+btn('copyToken','Copy','复制动态口令')+'</div>'+
+      '<input id="tokenTitle" aria-label="记录名称" placeholder="记录名称" autocomplete="off"><div class="row">'+action('clearToken','清空','quiet')+action('saveToken','新增并保存','primary grow','Plus')+'</div></div></section>');
+    $('#tokenSeed').oninput=()=>{$('#tokenPreview').hidden=true;};
+    $('#tokenSeed').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();previewToken();}};
+  }
   if (mobile.matches && selectedBatch) updateBulk();
   detail();
 }
@@ -165,7 +176,7 @@ function field(d, k, t, secret = false, href = '') {
   let hidden = isHidden(),
     mask = hidden ? '••••••••••••' : esc(v);
   let openable = !hidden && !!(target || websiteUrl(href));
-  return `<div class="field"><div class="grow"><small>${esc(t)}</small><div class="value ${hidden ? 'masked' : ''} ${secret ? 'mono' : ''}">${mask}</div></div>${hidden && !inferred ? btn('reveal', 'Eye', '显示或隐藏', 'ib', k) : ''}${openable ? btn('openSite', 'Link2', '在新标签页打开网站', 'ib', target || websiteUrl(href)) : ''}${!inferred ? btn('copy', 'Copy', '复制' + t, 'ib', k) : ''}</div>`;
+  return `<div class="field"><div class="grow"><small>${esc(t)}</small><div class="value ${hidden ? 'masked' : ''} ${secret ? 'mono' : ''}">${mask}</div></div>${hidden && !inferred ? btn('reveal', 'Eye', '显示或隐藏', 'ib', k) : ''}${!inferred ? btn('copy', 'Copy', '复制' + t, 'ib', k) : ''}${openable ? btn('openSite', 'Link2', '在新标签页打开网站', 'ib', target || websiteUrl(href)) : ''}</div>`;
 }
 function detail() {
   if (mobile.matches && !opened) {
@@ -217,6 +228,7 @@ async function tick() {
     lock();
     return;
   }
+  if($('#tokenPreview') && !$('#tokenPreview').hidden) previewToken();
   for (let n of $$('[data-code]')) {
     if (!db || !n.getClientRects().length) continue;
     if (!crypto.subtle) {
@@ -273,7 +285,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.2</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.3</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -368,4 +380,16 @@ function importFile() {
       );
     },
   );
+}
+
+async function previewToken(){
+  const field=$('#tokenSeed'), panel=$('#tokenPreview'), key=field.value.trim();
+  try{
+    if(key.length<8) throw Error();
+    const time=now(), cfg=otpConfig(key), value=await otp(key,time);
+    if(!panel.isConnected || key!==field.value.trim())return;
+    panel.hidden=false;
+    panel.querySelector('strong').textContent=isHidden()?'••• •••':value;
+    panel.querySelector('small').textContent=(cfg.period-Math.floor(time/1000)%cfg.period)+' 秒';
+  }catch{panel.hidden=true;toast('请输入有效的 Base32 密钥或 otpauth:// 链接');}
 }

@@ -169,3 +169,68 @@ func TestMailCode(t *testing.T) {
 	t.Setenv("MIMAJI_MAIL_DOMAIN", "")
 	check("GET", q, true, 503)
 }
+
+func TestInboxArchive(t *testing.T) {
+	cookie := testSession(t)
+	if err := inbox.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { inbox = inboxState{} }()
+	page := []letter{{ID: 1, To: "test@example.org", Text: "synthetic secret"}}
+	if err := inbox.receive(page); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, inbox.filename(1)))
+	if len(b) == 0 || bytes.Contains(b, []byte("synthetic secret")) {
+		t.Fatal("plaintext")
+	}
+	if err := inbox.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(method, path string, auth bool, status int, detail bool) {
+		r := httptest.NewRequest(method, "/api/inbox"+path, nil)
+		r.Header.Set("X-Mimaji", "1")
+		if auth {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != status || bytes.Contains(w.Body.Bytes(), []byte("synthetic secret")) != detail {
+			t.Fatalf("inbox %d", w.Code)
+		}
+	}
+	check("GET", "", false, 401, false)
+	check("GET", "", true, 200, false)
+	check("GET", "/detail?id=1", true, 200, true)
+	check("GET", "/delete?id=1", true, 405, false)
+	check("POST", "/delete?id=1", true, 200, false)
+	if err := inbox.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if err := inbox.receive(page); err != nil {
+		t.Fatal(err)
+	}
+	check("GET", "/detail?id=1", true, 404, false)
+}
+
+func TestInboxFeed(t *testing.T) {
+	testSession(t)
+	var s inboxState
+	if err := s.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	old := mailClient.Transport
+	defer func() { mailClient.Transport = old }()
+	mailClient.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://mail.example.org/api/mimaji-inbox?after=0" || r.Header.Get("Authorization") != "Bearer synthetic" {
+			t.Fatal("feed")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(`{"ok":true,"items":[{"id":1,"to":"first@example.org","text":"one"},{"id":2,"to":"second@sub.example.org","text":"two"}]}`))}, nil
+	})
+	if !s.syncMail("synthetic") || s.cursor != 2 || len(s.items) != 2 {
+		t.Fatal("missing messages")
+	}
+	if s.receive([]letter{{ID: 3, To: "wrong@badexample.org"}}) == nil {
+		t.Fatal("wrong domain")
+	}
+}

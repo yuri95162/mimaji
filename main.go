@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +187,12 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(401)
 		return
 	}
+	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" {
+		locked = false
+		mu.Unlock()
+		serveInbox(w, r)
+		return
+	}
 	if r.URL.Path == "/api/mailcode" || r.URL.Path == "/api/mailcode/detail" {
 		locked = false
 		mu.Unlock()
@@ -257,6 +267,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 }
 func main() {
 	initStore()
+	startInbox()
 	root, _ := fs.Sub(files, "public")
 	static := http.FileServer(http.FS(root))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +288,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.2", s.Addr)
+	log.Println("Mimaji 1.1.3", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -348,4 +359,212 @@ func serveMailCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write(data)
+}
+
+// This device-authorized inbox is separate from the end-to-end encrypted vault.
+type letter struct {
+	ID      int64  `json:"id"`
+	To      string `json:"to"`
+	From    string `json:"from"`
+	Subject string `json:"subject"`
+	Date    string `json:"date"`
+	Code    string `json:"code"`
+	Text    string `json:"text,omitempty"`
+}
+type inboxState struct {
+	sync.Mutex
+	key     cipher.AEAD
+	root    string
+	cursor  int64
+	offline bool
+	items   map[int64]letter
+}
+
+var inbox inboxState
+
+func (s *inboxState) filename(id int64) string { return fmt.Sprintf("inbox-%d.bin", id) }
+func (s *inboxState) read(id int64) (letter, error) {
+	var m letter
+	b, err := os.ReadFile(filepath.Join(dir, s.filename(id)))
+	if err != nil || len(b) < s.key.NonceSize() {
+		return m, fmt.Errorf("invalid mail file")
+	}
+	n := s.key.NonceSize()
+	data, err := s.key.Open(nil, b[:n], b[n:], []byte(s.root+s.filename(id)))
+	if err != nil {
+		return m, err
+	}
+	return m, json.Unmarshal(data, &m)
+}
+func (s *inboxState) load(root string) error {
+	s.root = root
+	s.items = map[int64]letter{}
+	s.cursor = 0
+	s.offline = true
+	b, err := os.ReadFile(filepath.Join(dir, "inbox.key"))
+	if os.IsNotExist(err) {
+		if _, e := os.Stat(filepath.Join(dir, "inbox.cursor")); !os.IsNotExist(e) {
+			return fmt.Errorf("missing inbox key")
+		}
+		b = make([]byte, 32)
+		rand.Read(b)
+		err = atomic("inbox.key", b)
+	}
+	if err != nil {
+		return err
+	}
+	block, err := aes.NewCipher(b)
+	if err != nil {
+		return err
+	}
+	s.key, err = cipher.NewGCM(block)
+	if err != nil {
+		return err
+	}
+	cursor, err := os.ReadFile(filepath.Join(dir, "inbox.cursor"))
+	if err == nil {
+		if _, err = fmt.Sscanf(string(cursor), root+" %d", &s.cursor); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		var id int64
+		if _, err := fmt.Sscanf(f.Name(), "inbox-%d.bin", &id); err != nil || s.filename(id) != f.Name() {
+			continue
+		}
+		m, err := s.read(id)
+		if err != nil || m.ID != id {
+			return fmt.Errorf("inbox integrity error")
+		}
+		m.Text = ""
+		s.items[id] = m
+	}
+	return nil
+}
+func (s *inboxState) receive(batch []letter) error {
+	s.Lock()
+	defer s.Unlock()
+	for _, m := range batch {
+		if m.ID <= s.cursor {
+			continue
+		}
+		_, domain, ok := strings.Cut(strings.ToLower(m.To), "@")
+		if !ok || (domain != s.root && !strings.HasSuffix(domain, "."+s.root)) {
+			return fmt.Errorf("wrong domain")
+		}
+		data, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		nonce := make([]byte, s.key.NonceSize())
+		rand.Read(nonce)
+		name := s.filename(m.ID)
+		if err = atomic(name, s.key.Seal(nonce, nonce, data, []byte(s.root+name))); err != nil {
+			return err
+		}
+		if err = atomic("inbox.cursor", []byte(fmt.Sprintf("%s %d", s.root, m.ID))); err != nil {
+			return err
+		}
+		s.cursor = m.ID
+		m.Text = ""
+		s.items[m.ID] = m
+	}
+	return nil
+}
+func (s *inboxState) syncMail(token string) bool {
+	req, err := http.NewRequest("GET", "https://mail."+s.root+"/api/mimaji-inbox?after="+strconv.FormatInt(s.cursor, 10), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := mailClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return false
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	var page struct {
+		OK    bool
+		Items []letter
+	}
+	if err != nil || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
+		return false
+	}
+	return s.receive(page.Items) == nil
+}
+func startInbox() {
+	root := strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))
+	token := strings.TrimSpace(os.Getenv("MIMAJI_INBOX_TOKEN"))
+	if len(token) < 32 || !domainPattern.MatchString(root) {
+		return
+	}
+	if inbox.load(root) != nil {
+		inbox.key = nil
+		log.Print("Mail archive unavailable")
+		return
+	}
+	go func() {
+		for {
+			ok := inbox.syncMail(token)
+			inbox.Lock()
+			inbox.offline = !ok
+			inbox.Unlock()
+			if ok {
+				time.Sleep(5 * time.Second)
+			} else {
+				time.Sleep(30 * time.Second)
+			}
+		}
+	}()
+}
+func serveInbox(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	s := &inbox
+	s.Lock()
+	defer s.Unlock()
+	enc := json.NewEncoder(w)
+	del := r.URL.Path == "/api/inbox/delete"
+	if (del && r.Method != "POST") || (!del && r.Method != "GET") {
+		w.WriteHeader(405)
+		return
+	}
+	if r.URL.Path == "/api/inbox" {
+		list := []letter{}
+		for _, m := range s.items {
+			list = append(list, m)
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].ID > list[j].ID })
+		enc.Encode(map[string]any{"ok": true, "items": list, "configured": s.key != nil, "offline": s.offline})
+		return
+	}
+	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if _, ok := s.items[id]; !ok || err != nil || s.key == nil {
+		w.WriteHeader(404)
+		return
+	}
+	if del {
+		if id > s.cursor || os.Remove(filepath.Join(dir, s.filename(id))) != nil {
+			w.WriteHeader(500)
+			return
+		}
+		delete(s.items, id)
+		enc.Encode(map[string]bool{"ok": true})
+		return
+	}
+	m, err := s.read(id)
+	if err != nil {
+		w.WriteHeader(500)
+		return
+	}
+	enc.Encode(map[string]any{"ok": true, "item": m})
 }
