@@ -432,12 +432,13 @@ open class Main:ComponentActivity(){
   var details by remember{mutableStateOf(false)}
   var offline by remember{mutableStateOf(false)}
   val verify=needCode&&!offline
-  Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)){
+  val compact=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)>0
+  Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal=22.dp,vertical=if(compact)8.dp else 22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)){
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(surfaceColor).padding(horizontal=22.dp,vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(15.dp)){
-   Jewel(74)
+   if(!compact)Jewel(74)
    Text(if(setup)"连接密码集" else if(verify)"验证设备" else "密码集",fontSize=28.sp,fontWeight=FontWeight.Bold)
    if(setup){
-    Text("首次连接后，会记住这台服务器。",color=subdued,fontSize=14.sp)
+    if(!compact)Text("首次连接后，会记住这台服务器。",color=subdued,fontSize=14.sp)
     Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
      Text("服务器名称",color=subdued,fontSize=13.sp)
      GateField("我的 NAS",alias){alias=it.take(24)}
@@ -480,7 +481,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   Text("密码集  ·  2.0.4",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.0.4",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
