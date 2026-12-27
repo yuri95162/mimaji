@@ -179,8 +179,15 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   if open{cache()}
  }
  @Published var sharing=UserDefaults.standard.bool(forKey:"shareAutofill")
+ var hasProvider:Bool{
+  guard let directory=Bundle.main.builtInPlugInsURL,let entries=try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil) else{return false}
+  return entries.contains{url in
+   guard url.pathExtension=="appex",let info=Bundle(url:url)?.infoDictionary?["NSExtension"] as? [String:Any] else{return false}
+   return info["NSExtensionPointIdentifier"] as? String=="com.apple.authentication-services-credential-provider-ui"
+  }
+ }
  var sharedURL:URL?{
-  guard Bundle.main.builtInPlugInsURL.map({FileManager.default.fileExists(atPath:$0.appendingPathComponent("Passwords.appex").path)}) == true else{return nil}
+  guard hasProvider else{return nil}
   return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:"group.cn.mimaji.personal")?.appendingPathComponent("current.json")
  }
  func stopSharing(){

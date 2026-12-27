@@ -204,6 +204,7 @@ struct NativeLibrary:View {
  @State private var draft:Draft?
  @State private var purge=false
  @State private var logs=false
+ @State private var diagnostics=false
  @State private var exporting=false
  @State private var export:VaultExport?
  @State private var review=false
@@ -463,13 +464,10 @@ struct NativeLibrary:View {
    }.foregroundColor(.white).padding(19).background(Waves()).clipShape(RoundedRectangle(cornerRadius:23))
    Text("安全").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
    VStack(spacing:0){
-    if v.sharedURL != nil{
-     HStack(spacing:12){SymbolTile(name:"key",color:.teal)
-      Toggle("系统自动填充",isOn:Binding(get:{v.sharing},set:{on in if on{v.share()}else{v.stopSharing()}}))
-     }.frame(minHeight:56)
-     Text("仅与填充扩展共享加密副本。还需在系统设置的自动填充中启用密码集。").font(.caption).foregroundColor(muted).padding(.bottom,10)
-     Divider()
+    Button{diagnostics=true}label:{
+     option("key",.teal,"系统自动填充",!v.hasProvider ? "缺少扩展":v.sharedURL==nil ? "检查签名":v.sharing ? "已共享":"设置")
     }
+    Divider().padding(.leading,44)
     HStack(spacing:12){SymbolTile(name:"faceid",color:.indigo)
      Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable()}}else{Quick.forget()}})).disabled(v.busy)
     }.frame(minHeight:56)
@@ -493,7 +491,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.3").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.0.4").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -543,6 +541,7 @@ struct NativeLibrary:View {
    case .failure:v.message="备份未导出"
    }
   }
+  .sheet(isPresented:$diagnostics){FillDiagnostics()}
   .sheet(isPresented:$bin){RecycleBin()}
   .sheet(isPresented:$review){SecurityReview()}
   .confirmationDialog("清空回收站？",isPresented:$purge,titleVisibility:.visible){
@@ -583,6 +582,34 @@ struct NativeLibrary:View {
 }
 extension Dictionary where Key==String,Value==Any{var identity:String{str("uid")}}
 let names=["platform":"平台","name":"名称","user":"账号","pass":"密码","link":"网址","group":"分组","totp":"验证码密钥","note":"备注","expires":"到期时间","tags":"标签","state":"状态"]
+struct FillDiagnostics:View{
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var close
+ var body:some View{
+  NavigationStack{
+   List{
+    Section("安装状态"){
+     Label(v.hasProvider ? "已检测到填充扩展":"未检测到填充扩展",systemImage:v.hasProvider ? "checkmark.circle":"exclamationmark.triangle")
+     if !v.hasProvider{
+      Text("请安装文件名带 AutoFill 的版本。若已经安装，请检查侧载工具是否删除了扩展。").font(.subheadline)
+     }else if v.sharedURL==nil{
+      Text("主程序无法访问共享组。请核对主程序与扩展的描述文件，确保它们都授权了 group.cn.mimaji.personal。").font(.subheadline)
+     }else{
+      Label("主程序可访问共享组",systemImage:"checkmark.circle")
+      Toggle("共享加密副本",isOn:Binding(get:{v.sharing},set:{on in if on{v.share()}else{v.stopSharing()}}))
+      if !v.message.isEmpty{Text(v.message).font(.footnote)}
+     }
+    }
+    Section("在 iPhone 上启用"){
+     Text("在系统设置中搜索“自动填充”，选择密码集。如果列表中没有密码集，请检查主程序和扩展的自动填充签名权限。")
+     Text("打开共享并同步后，在支持的登录表单选择密码集，确认网站后输入主密码。仅匹配网址栏中相同的 HTTPS 主机和端口。")
+    }.font(.subheadline)
+    Section{Text("无法使用扩展时，可在密码集里复制账号和密码，再返回登录页面粘贴。").font(.footnote).foregroundColor(muted)}
+   }.navigationTitle("系统自动填充").navigationBarTitleDisplayMode(.inline)
+    .toolbar{Button("完成"){close()}}
+  }
+ }
+}
 struct RecycleBin:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
