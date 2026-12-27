@@ -220,7 +220,7 @@ struct NativeLibrary:View {
  var tag:String{v.snapshot?.tag ?? ""}
  var rows:[Row]{v.entries.filter{r in
   guard r.deleted == (filter=="回收站" && tab==0) else{return false}
-  if tab==1{return !r.str("totp").isEmpty}
+  if tab==1{return !r.str("totp").isEmpty || !r.mailbox.isEmpty}
   if tab==2{return r.str("kind")=="生成的密码"}
   if !["全部","回收站"].contains(filter) && !(filter=="收藏" && r["fav"] as? Bool==true) && r.str("group") != filter{return false}
   return query.isEmpty || ["platform","name","link","user","group","tags"].contains{r.str($0).localizedCaseInsensitiveContains(query)}
@@ -247,12 +247,9 @@ struct NativeLibrary:View {
    Text(name).font(.system(size:30,weight:.bold)).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.7)
    Spacer(minLength:2)
    if tab==0{
-    Menu{
-     Button{sort.toggle()}label:{Label(sort ? "恢复原顺序":"按名称排序",systemImage:"arrow.up.arrow.down")}
-     Button{filter="回收站";query=""}label:{Label("回收站",systemImage:"trash")}
-     Button{sync()}label:{Label("立即同步",systemImage:"arrow.triangle.2.circlepath")}
-     Button{v.lock()}label:{Label("立即锁定",systemImage:"lock")}
-    }label:{Image(systemName:"ellipsis").frame(width:42,height:44)}.accessibilityLabel("更多")
+    Button{sort.toggle();v.message=sort ? "已按名称排序":"已恢复原顺序"}label:{
+     Image(systemName:"arrow.up.arrow.down").font(.system(size:17,weight:.medium)).foregroundColor(sort ? blue:muted).frame(width:44,height:44)
+    }.accessibilityLabel(sort ? "恢复原顺序":"按名称排序")
    }
    eye
    if tab==0 && filter != "回收站"{
@@ -321,16 +318,21 @@ struct NativeLibrary:View {
      HStack(spacing:14){
       Button{var a=r;a["fav"]=r["fav"] as? Bool != true;a["changed"]=stamp();v.write(a,tag){}}label:{Image(systemName:r["fav"] as? Bool==true ? "star.fill":"star").foregroundColor(.orange).frame(width:46,height:46).panel(24)}.disabled(!v.online)
       
-      if let url=destination(r){Link(destination:url){Label("打开网站",systemImage:"arrow.up.right").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(height:46).panel(24)}}
      }
      VStack(spacing:0){
-      let keys=["user","pass","name","group","link","note","expires","tags","state"].filter{!r.str($0).isEmpty}
+      let keys=["user","pass","name","group","link","note","expires","tags","state"].filter{!r.str($0).isEmpty || ($0=="link" && destination(r) != nil)}
       ForEach(keys,id:\.self){k in
-       field(names[k] ?? k,r.str(k),k=="pass")
+       if k=="link",let url=destination(r){
+        HStack(spacing:0){
+         field("网址",r.str(k).isEmpty ? url.absoluteString:r.str(k),false)
+         Link(destination:url){Image(systemName:"arrow.up.right.square").font(.title3).frame(width:44,height:48)}.accessibilityLabel("打开网站").padding(.trailing,6)
+        }
+       }else{field(names[k] ?? k,r.str(k),k=="pass")}
        if k != keys.last{Divider().padding(.leading,16)}
       }
      }.panel()
      if !r.str("totp").isEmpty{CodeTile(row:r,copy:copy).padding().panel()}
+     if !r.mailbox.isEmpty{MailButton(address:r.mailbox).padding().panel()}
      ForEach(["fields","refs","history"],id:\.self){key in
       let extra=r[key] as? [Row] ?? []
       if !extra.isEmpty{
@@ -383,12 +385,13 @@ struct NativeLibrary:View {
  }
  var codes:some View{
   LazyVStack(spacing:14){
-   if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加验证码密钥，就能在这里查看动态口令。")}
+   if rows.isEmpty{Placeholder(icon:"timer",title:"暂无验证码",hint:"在账号编辑页添加取码邮箱或验证码密钥，就能在这里查看动态口令。")}
    ForEach(rows,id:\.identity){r in
     VStack(spacing:0){
      rowView(r)
      Divider().padding(.horizontal,16)
-     CodeTile(row:r,copy:copy).padding(17)
+     if !r.str("totp").isEmpty{CodeTile(row:r,copy:copy).padding(17)}
+     if !r.mailbox.isEmpty{MailButton(address:r.mailbox).padding(14)}
     }.panel()
    }
   }
@@ -423,7 +426,7 @@ struct NativeLibrary:View {
    if !rows.isEmpty{Text("已保存 · \(rows.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(rows)}
   }
  }
- func sync(){v.perform{try await v.load()}}
+ func sync(){v.perform{try await v.load();v.message="同步完成"}}
  func changeTimeout(_ value:Int){
   guard var obj=v.data else{return}
   obj["timeout"]=value
@@ -459,7 +462,7 @@ struct NativeLibrary:View {
     HStack{
      Text("\(v.entries.filter{!$0.deleted}.count) 条记录").font(.subheadline)
      Spacer()
-     Button{sync()}label:{Label("立即同步",systemImage:"arrow.triangle.2.circlepath").font(.subheadline.bold()).padding(.horizontal,14).frame(height:38).background(.white.opacity(0.16),in:Capsule())}.disabled(v.busy)
+     Button{sync()}label:{Label(v.busy ? "同步中…" : "立即同步",systemImage:"arrow.triangle.2.circlepath").font(.subheadline.bold()).padding(.horizontal,14).frame(height:38).background(.white.opacity(0.16),in:Capsule())}.disabled(v.busy)
     }
    }.foregroundColor(.white).padding(19).background(Waves()).clipShape(RoundedRectangle(cornerRadius:23))
    Text("安全").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
@@ -469,7 +472,7 @@ struct NativeLibrary:View {
     }
     Divider().padding(.leading,44)
     HStack(spacing:12){SymbolTile(name:"faceid",color:.indigo)
-     Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable()}}else{Quick.forget()}})).disabled(v.busy)
+     Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable();v.message="已启用生物识别"}}else{Quick.forget();v.message="已关闭生物识别";v.event("关闭生物识别")}})).disabled(v.busy)
     }.frame(minHeight:56)
     Divider().padding(.leading,44)
     Menu{
@@ -491,7 +494,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.4").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.0.5").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -703,6 +706,12 @@ struct Editor:View{
     Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
     }
     Section("分类与补充"){
+     VStack(alignment:.leading){
+      Text("取码邮箱").font(.caption).foregroundColor(muted)
+      let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+      if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
+      else{SecureField("邮箱地址",text:binding)}
+     }
     ForEach(["group","totp","note","tags"],id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
@@ -732,3 +741,87 @@ struct Editor:View{
 
 
 
+
+extension Dictionary where Key==String,Value==Any{
+ var mailbox:String{
+  get{(self["fields"] as? [Row])?.first{$0.str("name")=="取码邮箱"}?.str("value") ?? ""}
+  set{
+   var items=(self["fields"] as? [Row] ?? []).filter{$0.str("name") != "取码邮箱"}
+   if !newValue.isEmpty{items.append(["name":"取码邮箱","value":newValue,"secret":false])}
+   self["fields"]=items
+  }
+ }
+}
+struct MailButton:View{
+ let address:String
+ @State private var active=false
+ var body:some View{
+  Button{active=true}label:{Label("获取邮件验证码",systemImage:"envelope").frame(maxWidth:.infinity,minHeight:42)}
+   .sheet(isPresented:$active){MailPanel(address:address)}
+ }
+}
+struct MailPanel:View{
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var close
+ let address:String
+ @State private var item:Row?
+ @State private var status="正在确认已有邮件…"
+ @State private var bodyText=""
+ @State private var detail=false
+ @State private var retry=0
+ func fetch(_ id:String?=nil)async throws->Row{
+  var q=URLComponents()
+  q.queryItems=[URLQueryItem(name:"e",value:address.trimmingCharacters(in:.whitespacesAndNewlines))]
+  if let id=id{q.queryItems?.append(URLQueryItem(name:"id",value:id))}
+  let query=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
+  let (data,_)=try await v.send("/api/mailcode"+(id==nil ? "":"/detail")+"?"+query)
+  try Task.checkCancellation()
+  guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool==true else{throw Issue("邮件服务不可用")}
+  return obj
+ }
+ func poll()async{
+  do{
+   var seen=Set<String>()
+   for turn in 0..<37{
+    if turn>0{try await Task.sleep(nanoseconds:5_000_000_000)}
+    let obj=try await fetch()
+    guard let rows=obj["items"] as? [Row] else{throw Issue("邮件列表格式异常")}
+    for row in rows{
+     guard let raw=row["id"] else{continue}
+     let id=String(describing:raw)
+     if seen.insert(id).inserted && turn>0 && !row.str("code").isEmpty{item=row;status="已收到验证码";return}
+    }
+    status="请发送验证码，正在等待新邮件…"
+   }
+  }catch{if !Task.isCancelled{status=error.localizedDescription}}
+ }
+ var body:some View{
+  NavigationStack{
+   List{
+    Text(v.shown ? address:"••••••")
+    Text(status)
+    if let row=item{
+     Text(v.shown ? row.str("code"):"••••••").font(.largeTitle.monospacedDigit())
+     Button("复制验证码"){UIPasteboard.general.setItems([["public.utf8-plain-text":row.str("code")]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)]);status="已复制"}
+     if v.shown{Text(row.str("subject"));Text(row.str("from"));Text(row.str("date"));Button("邮件详情"){detail=true};Text(bodyText)}
+    }
+    Button("重新取码"){item=nil;detail=false;bodyText="";status="正在确认已有邮件…";retry+=1}
+   }.navigationTitle("邮件验证码").navigationBarTitleDisplayMode(.inline).toolbar{Button("关闭"){close()}}
+  }.task(id:retry){
+   await withTaskGroup(of:Bool.self){group in
+    group.addTask{await poll();return false}
+    group.addTask{try? await Task.sleep(nanoseconds:180_000_000_000);return true}
+    if await group.next()==true && !Task.isCancelled{status="3 分钟内未收到验证码"}
+    group.cancelAll()
+   }
+  }.task(id:detail){
+   if detail,let raw=item?["id"]{
+    do{
+     let result=try await fetch(String(describing:raw))
+     let mail=(result["item"] as? Row) ?? (result["mail"] as? Row) ?? result
+     bodyText=["text","body","content","html"].map{mail.str($0)}.first{!$0.isEmpty} ?? "无正文"
+    }catch{if !Task.isCancelled{bodyText=error.localizedDescription}}
+   }
+  }
+ }
+}
