@@ -484,11 +484,12 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.0.6",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.0.7",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
   var tab by remember{mutableIntStateOf(0)}
+  var emailMode by remember{mutableStateOf(true)}
   var query by remember{mutableStateOf("")}
   var filter by remember{mutableStateOf("全部")}
   var name by remember{mutableStateOf("")}
@@ -533,7 +534,7 @@ open class Main:ComponentActivity(){
   val filtered=remember(data,filter,query,tab,alphabetical){
     all.filter{r->
        (r.optLong("trash")>0)==(tab==0&&filter=="回收站") && when(tab){
-        1->r.text("totp").isNotBlank()||mailbox(r).isNotBlank()
+        1->r.text("totp").isNotBlank()
         2->r.text("kind")=="生成的密码"
         else->(filter=="全部"||filter=="回收站"||filter=="收藏"&&r.optBoolean("fav")||r.text("group")==filter)&&listOf("name","platform","user","link","group","tags").any{r.text(it).contains(query,true)}
        }
@@ -606,7 +607,16 @@ open class Main:ComponentActivity(){
      page=="安全检查"->Review(all)
      tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){page=it}
      else->{
-      if(tab==1)Panel{MailButton("")}
+      if(tab==1){
+       Row(Modifier.fillMaxWidth().padding(bottom=16.dp).clip(RoundedCornerShape(16.dp)).background(subdued.copy(.11f)).padding(4.dp)){
+        listOf("邮箱取码","2FA 动态口令").forEachIndexed{i,label->
+         val active=emailMode==(i==0)
+         Box(Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(13.dp)).background(if(active)surfaceColor else Color.Transparent).clickable{emailMode=i==0},contentAlignment=Alignment.Center){
+          Text(label,color=if(active)accent else subdued,fontWeight=FontWeight.SemiBold,fontSize=15.sp)
+         }
+        }
+       }
+      }
       if(tab==0){
        Input("搜索账号、名称或网站",query){query=it}
        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -624,7 +634,8 @@ open class Main:ComponentActivity(){
        Text((if(filter=="回收站")"回收站" else "密码记录")+"  "+filtered.size,Modifier.weight(1f),color=subdued,fontSize=14.sp,fontWeight=FontWeight.Medium)
        if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
       }
-      LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){
+      if(tab==1&&emailMode)MailButton("",all.filter{it.optLong("trash")==0L}.map{mailbox(it)}.filter{it.isNotBlank()}.distinct().sorted())
+      else LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){
        if(tab==2){
         item{
          Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
@@ -691,7 +702,7 @@ open class Main:ComponentActivity(){
           if(tab!=1&&r.text("pass").isNotEmpty())IconButton(onClick={copy(r.text("pass"))}){Glyph("Copy",19,subdued,"复制密码")}
           else Box(Modifier.size(44.dp),contentAlignment=Alignment.Center){Glyph("ChevronRight",18,subdued)}
          }
-         if(tab==1){DividerLine(16);Otp(r,tick)}
+         if(tab==1){DividerLine(16);Otp(r,tick,false)}
          else if(i<filtered.lastIndex)DividerLine(73)
         }
        }
@@ -711,15 +722,25 @@ open class Main:ComponentActivity(){
   }
   return ""
  }
- @Composable private fun MailButton(address:String){
+ @Composable private fun MailButton(address:String,addresses:List<String> = emptyList()){
+  if(address.isBlank()){Inbox(address,addresses);return}
   var open by remember(address){mutableStateOf(false)}
-  TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text(if(address.isEmpty())"邮箱收码" else "获取邮件验证码")}
-  if(!open)return
+  TextButton(onClick={open=true},modifier=Modifier.fillMaxWidth()){Text("获取邮件验证码")}
+  if(open)androidx.compose.ui.window.Dialog(onDismissRequest={open=false}){
+   Surface(shape=RoundedCornerShape(26.dp),color=MaterialTheme.colorScheme.background){
+    Column(Modifier.padding(12.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically){Text("邮箱取码",Modifier.weight(1f),fontWeight=FontWeight.Bold);TextButton(onClick={open=false}){Text("关闭")}}
+     Inbox(address,addresses)
+    }
+   }
+  }
+ }
+ @Composable private fun Inbox(address:String,addresses:List<String>){
   var input by remember{mutableStateOf(address)}
   var query by remember{mutableStateOf(address)}
   var retry by remember{mutableIntStateOf(0)}
   var messages by remember{mutableStateOf(listOf<JSONObject>())}
-  var status by remember{mutableStateOf(if(address.isBlank())"输入邮箱即可查看最近邮件，无需保存账号。" else "正在查询…")}
+  var status by remember{mutableStateOf(if(address.isBlank())"查询后每 5 秒检查一次新邮件" else "正在查询…")}
   var detail by remember{mutableStateOf("")}
   var body by remember{mutableStateOf("")}
   suspend fun fetch(id:String?=null):JSONObject{
@@ -749,27 +770,57 @@ open class Main:ComponentActivity(){
     body=listOf("text","body","content","html").map{m.text(it)}.firstOrNull{it.isNotBlank()}?:"无正文"
    }catch(e:CancellationException){throw e}catch(e:Exception){body="无法读取邮件"}
   }
-  AlertDialog(onDismissRequest={open=false},title={Text("邮箱收码")},text={
-   val manager=androidx.compose.ui.platform.LocalFocusManager.current
-   Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Input("邮箱前缀或完整地址",input,!revealed){input=it}
-    Button(enabled=input.isNotBlank(),modifier=Modifier.fillMaxWidth(),onClick={
-     manager.clearFocus();query=input.trim();messages=emptyList();detail="";status="正在查询…";retry++
-    }){Text("查询")}
-    if(query.isNotBlank()&&revealed)Text(query,fontWeight=FontWeight.Bold)
-    Text(status,fontSize=13.sp)
-    for(m in messages){
-     DividerLine(0)
+  val manager=androidx.compose.ui.platform.LocalFocusManager.current
+  fun lookup(value:String){
+   if(value.isBlank())return
+   manager.clearFocus();input=value.trim();query=input;messages=emptyList();detail="";status="正在查询…";retry++
+  }
+  Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+   Panel{
+    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Text("@",color=accent,fontWeight=FontWeight.Bold,fontSize=21.sp)
+      Text(if(query.isBlank())"收件邮箱" else if(revealed)query else "••••••",Modifier.weight(1f),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+      if(query.isNotBlank())IconButton(onClick={lookup(query)},modifier=Modifier.size(36.dp)){Glyph("RefreshCw",17,accent,"刷新")}
+     }
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)){
+      Row(Modifier.weight(1f).height(49.dp).background(subdued.copy(.09f),RoundedCornerShape(15.dp)).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+       BasicTextField(input,{input=it},Modifier.weight(1f),singleLine=true,
+        textStyle=MaterialTheme.typography.bodyMedium.copy(color=LocalContentColor.current),cursorBrush=SolidColor(accent),
+        visualTransformation=if(revealed)VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,autoCorrectEnabled=false,imeAction=ImeAction.Search),
+        keyboardActions=KeyboardActions(onSearch={lookup(input)}),
+        decorationBox={inner->Box{if(input.isEmpty())Text("邮箱前缀或完整地址",fontSize=14.sp,color=subdued,maxLines=1);inner()}})
+       if(input.isNotEmpty())IconButton(onClick={input="";query="";detail="";messages=emptyList();retry++;status="查询后每 5 秒检查一次新邮件"},modifier=Modifier.size(30.dp)){Glyph("X",15,subdued,"清空")}
+      }
+      Box(Modifier.size(68.dp,49.dp).clip(RoundedCornerShape(15.dp)).background(ocean).clickable(enabled=input.isNotBlank()){lookup(input)},contentAlignment=Alignment.Center){Text("查询",color=Color.White,fontWeight=FontWeight.SemiBold)}
+     }
+     if(revealed&&addresses.isNotEmpty())Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+      addresses.forEach{a->Text(a,Modifier.clip(CircleShape).background(accent.copy(.08f)).clickable{lookup(a)}.padding(horizontal=12.dp,vertical=8.dp),fontSize=13.sp,color=accent)}
+     }
+     Text(status,fontSize=13.sp,color=subdued)
+    }
+   }
+   Text("收件箱",Modifier.padding(start=6.dp),fontSize=17.sp,fontWeight=FontWeight.Bold)
+   if(messages.isEmpty())Panel{
+    Column(Modifier.fillMaxWidth().padding(vertical=42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+     Box(Modifier.background(accent.copy(.09f),CircleShape).padding(20.dp)){Glyph("Inbox",32,accent)}
+     Text(if(query.isEmpty())"查看邮件验证码" else "暂无邮件",fontWeight=FontWeight.Bold)
+     Text(if(query.isEmpty())"输入收件地址，无需添加密码记录" else "收到新邮件后会显示在这里",fontSize=14.sp,color=subdued)
+    }
+   }
+   for(m in messages)Panel{
+    Column(Modifier.fillMaxWidth().padding(17.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
      val code=m.text("code")
      val id=m.text("id")
      if(code.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically){
-      Text(if(revealed)code else "••••••",Modifier.weight(1f),fontSize=26.sp,fontWeight=FontWeight.Bold)
+      Text(if(revealed)code else "••••••",Modifier.weight(1f),fontSize=29.sp,fontWeight=FontWeight.Bold,color=accent,letterSpacing=2.sp)
       TextButton(onClick={copy(code);status="验证码已复制"}){Text("复制")}
      }else Text("未识别到验证码",fontSize=13.sp)
      if(revealed){
       Text(m.text("subject"),fontWeight=FontWeight.SemiBold)
       Text(m.text("from").ifBlank{m.text("sender")},fontSize=14.sp)
-      Text(m.text("date").ifBlank{m.text("time")},fontSize=12.sp)
+      Text(m.text("date").ifBlank{m.text("time")},fontSize=12.sp,color=subdued)
       if(id.isNotBlank()){
        TextButton(onClick={body="读取中…";detail=if(detail==id)"" else id}){Text(if(detail==id)"收起" else "查看详情")}
        if(detail==id)Text(body)
@@ -777,11 +828,11 @@ open class Main:ComponentActivity(){
      }
     }
    }
-  },confirmButton={TextButton(onClick={open=false}){Text("关闭")}})
+  }
  }
- @Composable private fun Otp(r:JSONObject,tick:Long){
+ @Composable private fun Otp(r:JSONObject,tick:Long,includeMail:Boolean=true){
   val address=mailbox(r)
-  if(address.isNotBlank())MailButton(address)
+  if(includeMail&&address.isNotBlank())MailButton(address)
   val secret=r.text("totp")
   if(secret.isBlank())return
   val code=otp(secret,tick)
@@ -878,7 +929,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.6",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.0.7",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
