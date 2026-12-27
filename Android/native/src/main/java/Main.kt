@@ -343,7 +343,9 @@ open class Main:ComponentActivity(){
  private val subdued:Color @Composable get()=if(isSystemInDarkTheme())Color(0xffbac6da) else Color(0xff637089)
  private val accent:Color @Composable get()=MaterialTheme.colorScheme.primary
  @Composable private fun Glyph(id:String,n:Int=21,color:Color=LocalContentColor.current,label:String?=null){
-  Icon(image("@"+id),label,Modifier.size(n.dp),tint=color)
+  val icon=runCatching{image("@"+id)}.getOrNull()
+  if(icon!=null)Icon(icon,label,Modifier.size(n.dp),tint=color)
+  else Icon(Icons.Default.Star,label,Modifier.size(n.dp),tint=color)
  }
  @Composable private fun Mark(r:JSONObject,n:Int=45){
   val title=r.displayTitle(revealed)
@@ -399,21 +401,51 @@ open class Main:ComponentActivity(){
    }
   }
  }
+ @Composable private fun GateAction(label:String,icon:String,enabled:Boolean,onTap:()->Unit){
+  Row(Modifier.fillMaxWidth().height(50.dp).alpha(if(enabled)1f else .65f)
+   .clip(RoundedCornerShape(16.dp)).background(ocean).clickable(enabled=enabled,onClick=onTap),
+   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)){
+   if(busy)CircularProgressIndicator(Modifier.size(19.dp),color=Color.White,strokeWidth=2.dp)
+   else Glyph(icon,18,Color.White)
+   Text(label,fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
+  }
+ }
+ @Composable private fun GateField(title:String,value:String,privateText:Boolean=false,change:(String)->Unit){
+  var show by remember{mutableStateOf(false)}
+  Row(Modifier.fillMaxWidth().background(subdued.copy(.10f),RoundedCornerShape(16.dp)).heightIn(min=52.dp).padding(start=16.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
+   BasicTextField(value,change,Modifier.weight(1f).padding(vertical=14.dp),singleLine=true,
+    textStyle=MaterialTheme.typography.bodyLarge.copy(color=LocalContentColor.current),
+    cursorBrush=SolidColor(accent),
+    visualTransformation=if(privateText&&!show)PasswordVisualTransformation() else VisualTransformation.None,
+    keyboardOptions=KeyboardOptions(keyboardType=if(privateText)KeyboardType.Password else KeyboardType.Text,autoCorrectEnabled=false,imeAction=ImeAction.Done),
+    decorationBox={inner->Box{if(value.isEmpty())Text(title,color=subdued,fontSize=16.sp);inner()}})
+   if(privateText)IconButton(onClick={show=!show}){Glyph(if(show)"EyeOff" else "Eye",19,accent,"显示或隐藏输入")}
+  }
+ }
  @Composable private fun Gate(){
   var address by remember{mutableStateOf(host)}
   var setup by remember{mutableStateOf(host.isEmpty()||manage)}
   LaunchedEffect(Unit){manage=false}
   var code by remember{mutableStateOf("")}
   var pass by remember{mutableStateOf("")}
+  var alias by remember{mutableStateOf(prefs.getString("serverName","").orEmpty())}
+  var details by remember{mutableStateOf(false)}
+  var offline by remember{mutableStateOf(false)}
+  val verify=needCode&&!offline
   Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp,Alignment.CenterVertically)){
-   Column(Modifier.widthIn(max=420.dp).fillMaxWidth().clip(RoundedCornerShape(34.dp)).background(surfaceColor.copy(.64f)).padding(horizontal=22.dp,vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(15.dp)){
-   Jewel(82)
-   Text(if(setup)"连接密码集" else "密码集",fontSize=28.sp,fontWeight=FontWeight.Bold)
+   Column(Modifier.widthIn(max=420.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(surfaceColor).padding(horizontal=22.dp,vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(15.dp)){
+   Jewel(74)
+   Text(if(setup)"连接密码集" else if(verify)"验证设备" else "密码集",fontSize=28.sp,fontWeight=FontWeight.Bold)
    if(setup){
     Text("首次连接后，会记住这台服务器。",color=subdued,fontSize=14.sp)
-    Input("密码集 HTTPS 地址",address){address=it}
+    Column(verticalArrangement=Arrangement.spacedBy(9.dp)){
+     Text("服务器名称",color=subdued,fontSize=13.sp)
+     GateField("我的 NAS",alias){alias=it.take(24)}
+     Text("密码集 HTTPS 地址",color=subdued,fontSize=13.sp)
+     GateField("粘贴域名或完整网址",address){address=it}
+    }
     if(host.isNotEmpty())Text("切换服务将清除本机旧缓存和快捷解锁",fontSize=13.sp,color=subdued)
-    Button(modifier=Modifier.fillMaxWidth().height(50.dp),onClick={runJob{
+    GateAction(if(host.isEmpty())"连接 NAS" else "保存","ArrowRight",!busy&&address.isNotBlank()){runJob{
      val a=address.trim().trimEnd('/')
      val u=URI(if(a.contains("://"))a else "https://"+a)
      check(u.scheme=="https" && u.host!=null && u.path.isNullOrEmpty() && u.userInfo==null && u.query==null && u.fragment==null){"请填写 HTTPS 根地址"}
@@ -423,27 +455,32 @@ open class Main:ComponentActivity(){
       pending=null;events.clear();device.forget();device.clearCache();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
       prefs.edit().putString("origin",host).apply()
      }
-     setup=false;sync()
-    }},enabled=!busy){Text("连接 NAS")}
-    if(host.isNotEmpty())TextButton(onClick={setup=false}){Text("取消")}
+     prefs.edit().putString("serverName",alias.trim()).apply()
+     setup=false;offline=false;details=false;sync()
+    }}
+    if(host.isNotEmpty())TextButton(onClick={setup=false;alias=prefs.getString("serverName","").orEmpty();address=host}){Text("取消")}
    }else{
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Glyph("ShieldCheck",18,accent);Text(host,color=subdued,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
-    if(needCode){
-     Input("设备访问码",code,true){code=it}
-     Button(onClick={val s=code;code="";runJob{sync(s)}},enabled=!busy){Text("验证设备")}
+    Row(Modifier.clip(CircleShape).background(subdued.copy(.08f)).clickable{details=!details}.padding(horizontal=14.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+     Box(Modifier.size(8.dp).background(if(readOnly)Color(0xffed9325) else Color(0xff19b673),CircleShape))
+     Text(alias.ifBlank{"我的 NAS"},color=accent,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
+     Glyph("ChevronDown",14,accent)
     }
-    if(box!=null){
-     if(readOnly)Text("离线副本 · 只读")
-     Input("主密码",pass,true){pass=it}
-     Button(onClick={if(pass.isEmpty())message="请输入主密码" else{unlock(pass);pass=""}},enabled=!busy,modifier=Modifier.fillMaxWidth().height(50.dp)){Text("解锁")}
+    if(details)Text(host,color=subdued,fontSize=13.sp)
+    if(verify){
+     GateField("设备访问码",code,true){code=it}
+     GateAction("验证设备","ShieldCheck",!busy&&code.isNotBlank()){val s=code;code="";runJob{sync(s)}}
+     if(box!=null)TextButton(onClick={offline=true;code=""},enabled=!busy){Text("使用离线副本")}
+    }else if(box!=null){
+     if(readOnly)Text("离线副本 · 只读",fontSize=13.sp,color=subdued)
+     GateField("主密码",pass,true){pass=it}
+     GateAction("解锁","LockKeyhole",!busy&&pass.isNotEmpty()){unlock(pass);pass=""}
      if(quick)TextButton(onClick={token=UUID.randomUUID().toString();device.verify("",token)},enabled=!busy){Text("指纹或面容解锁")}
     }
-    if(readOnly)TextButton(onClick={runJob{sync()}}){Text("重新连接")}
-    TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("切换服务器")}
+    if(readOnly&&!verify)TextButton(enabled=!busy,onClick={offline=false;runJob{sync()}}){Text("重新连接")}
+    TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
-   if(busy)CircularProgressIndicator(Modifier.size(22.dp))
    }
-   Text("密码集  ·  2.0.3",fontSize=13.sp,color=subdued)
+   Text("密码集  ·  2.0.4",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -734,7 +771,7 @@ open class Main:ComponentActivity(){
    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp)).background(ocean).padding(19.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
      Glyph("Server",24,Color.White)
-     Text("我的 NAS",Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold,color=Color.White)
+     Text(prefs.getString("serverName","").orEmpty().ifBlank{"我的 NAS"},Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.Bold,color=Color.White)
      Text(if(readOnly)"离线只读" else "已连接",fontSize=14.sp,color=Color.White)
     }
     Text(if(revealed)host else "••••••••",color=Color.White,fontSize=14.sp,maxLines=2)
@@ -765,7 +802,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.3",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.0.4",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
@@ -777,7 +814,7 @@ open class Main:ComponentActivity(){
     if(!readOnly)IconButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("fav",!r.optBoolean("fav")))},modifier=Modifier.background(surfaceColor,CircleShape)){
      if(r.optBoolean("fav"))Icon(Icons.Default.Star,"取消收藏",tint=Color(0xffffab28)) else Glyph("Star",21,Color(0xffec9a17),"收藏")
     }
-    if(u!=null)TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}.onFailure{message="没有可用的浏览器"}}){Glyph("ArrowUpRight",17,accent);Text(" 打开网站")}
+    if(u!=null)TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,u))}.onFailure{message="没有可用的浏览器"}}){Glyph("ArrowRight",17,accent);Text(" 打开网站")}
     if(r.text("pass")!="")Round("Copy","复制密码"){copy(r.text("pass"))}
    }
    if(recipient().isNotEmpty())Button(onClick={fill(r.text("user"),r.text("pass"))}){Text("填入 "+recipient())}
@@ -791,7 +828,7 @@ open class Main:ComponentActivity(){
    if(r.text("totp")!="")Panel{Otp(r,tick)}
    for(k in listOf("fields","refs","history")){
     val a=r.optJSONArray(k)?:continue
-    if(a.length()>0)Panel{for(i in 0 until a.length()){val f=a.getJSONObject(i);Value(f.text("name"),f.text("value"),true)}}
+    if(a.length()>0)Panel{for(i in 0 until a.length()){val f=a.optJSONObject(i)?:continue;Value(f.text("name"),f.text("value"),true)}}
    }
    if(!readOnly)TextButton(enabled=!busy,onClick={save(JSONObject(r.toString()).put("trash",if(r.optLong("trash")==0L)System.currentTimeMillis() else 0L)){selected=""}},modifier=Modifier.fillMaxWidth().background(surfaceColor,RoundedCornerShape(18.dp))){Text(if(r.optLong("trash")==0L)"移入回收站" else "恢复",color=MaterialTheme.colorScheme.error)}
   }

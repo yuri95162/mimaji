@@ -36,7 +36,7 @@ s=p.read_text().replace('  setContent{','''  box=JSONObject(assets.open("sample.
   android.util.Log.i("MMJ","DECRYPT_OK")
   val arr=JSONArray()
   listOf("Apple","微信","GitHub","Google","支付宝","阿里云","Docker","Microsoft").forEachIndexed{i,t->
-   arr.put(fresh().put("platform",t).put("user","hello@example.com").put("group",if(i%2==0)"个人" else "工作").put("pass","test-only").put("fav",i==0).put("totp",if(i<3)"JBSWY3DPEHPK3PXP" else ""))
+   arr.put(fresh().put("platform",t).put("user","hello@example.com").put("link",if(i==0)"192.0.2.2:18787" else "").put("group",if(i%2==0)"个人" else "工作").put("pass","test-only").put("fav",i==0).put("totp",if(i<3)"JBSWY3DPEHPK3PXP" else ""))
   }
   data.put("rows",arr)
   if(intent.getStringExtra("shot")=="detail")selected=arr.getJSONObject(0).text("uid")
@@ -100,6 +100,12 @@ def dump():
    return open("page.xml").read()
   time.sleep(.7)
  raise AssertionError("failed to read UI")
+hit("Apple")
+page=dump()
+assert "打开网站" in page and "账号详情" in page
+hit("返回")
+assert "搜索账号" in dump()
+print("LINKED_DETAIL_OK")
 hit("隐藏全部")
 assert "hello@example.com" not in dump()
 hit("显示全部")
