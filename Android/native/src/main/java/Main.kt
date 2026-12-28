@@ -1,6 +1,8 @@
 package cn.mimaji.personal
 
 import android.os.Bundle
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.draw.*
@@ -109,7 +111,7 @@ private fun otp(value:String,now:Long):String=runCatching{
 }.getOrDefault("")
 
 private data class Reply(val body:String,val tag:String?,val cookie:String?)
-@OptIn(ExperimentalLayoutApi::class,ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class,ExperimentalLayoutApi::class,ExperimentalMaterial3Api::class)
 open class Main:ComponentActivity(){
  open fun recipient()=""
  open fun fill(user:String,pass:String){}
@@ -163,6 +165,7 @@ open class Main:ComponentActivity(){
   return JSONObject(source.toString()).put("iv",enc(c.iv)).put("ct",enc(c.doFinal(data.toString().toByteArray())))
  }
  private fun checkpoint(item:JSONObject){
+  editing=item
   val k=key?:return
   val source=box?:return
   pending=editTag to seal(JSONObject().put("rows",JSONArray().put(item)),source,k)
@@ -389,8 +392,8 @@ open class Main:ComponentActivity(){
   Column(modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp)).background(surfaceColor),content=content)
  }
  @Composable private fun Round(id:String,label:String,filled:Boolean=false,enabled:Boolean=true,action:()->Unit){
-  Box(Modifier.size(44.dp).clip(CircleShape).then(if(filled&&enabled)Modifier.background(ocean) else Modifier.background(surfaceColor)).clickable(enabled=enabled,onClick=action),contentAlignment=Alignment.Center){
-   Glyph(id,if(filled)24 else 21,if(!enabled)subdued else if(filled)Color.White else LocalContentColor.current,label)
+  Box(Modifier.size(44.dp).clip(CircleShape).then(if(filled&&!readOnly)Modifier.background(ocean) else Modifier.background(surfaceColor)).clickable(enabled=enabled,onClick=action),contentAlignment=Alignment.Center){
+   Glyph(id,if(filled)24 else 21,if(filled)Color.White else if(!enabled)subdued else LocalContentColor.current,label)
   }
  }
  @Composable private fun Input(title:String,value:String,secret:Boolean=false,change:(String)->Unit){
@@ -499,7 +502,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.0",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.1",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -517,6 +520,7 @@ open class Main:ComponentActivity(){
   val edit=editing
   val tabs=listOf("密码","验证码","生成器","设置")
   var page by remember{mutableStateOf("")}
+  var seedId by remember{mutableStateOf("")}
   var purge by remember{mutableStateOf(false)}
   if(purge)AlertDialog(onDismissRequest={purge=false},title={Text("清空回收站？")},text={Text("将永久删除回收站全部记录，历史备份可能仍保留副本。")},confirmButton={
    TextButton(enabled=!busy&&!readOnly,onClick={
@@ -556,7 +560,7 @@ open class Main:ComponentActivity(){
     }.let{if(alphabetical)it.sortedBy{r->r.title().lowercase()} else it}
   }
   val listState=rememberLazyListState()
-  LaunchedEffect(tab,query,filter){listState.scrollToItem(0)}
+  LaunchedEffect(tab,query,filter,alphabetical){listState.scrollToItem(0)}
   val imeHeight=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
   val naming=tab==2 && edit==null && current==null && imeHeight>0
   LaunchedEffect(naming,imeHeight){
@@ -594,9 +598,19 @@ open class Main:ComponentActivity(){
      if(inner)Round("ChevronLeft","返回"){if(!busy)back()}
      Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";page.isNotEmpty()->page;tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
+     if(edit!=null)Button(enabled=!busy&&edit.title()!="未命名",onClick={
+    val result=JSONObject(edit.toString())
+    for(k in listOf("fields","refs")){
+     val a=item.optJSONArray(k)?:continue
+     val kept=JSONArray()
+     for(i in 0 until a.length())if(a.getJSONObject(i).text("value").isNotEmpty())kept.put(a.get(i))
+     result.put(k,kept)
+    }
+    save(result,editTag)
+   },contentPadding=PaddingValues(horizontal=16.dp)){Text("保存")}
      if(current!=null&&edit==null)Round("Pencil","编辑",enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(current.toString())}
      if(tab==0&&!inner){
-      TextButton(onClick={page="批量整理"},enabled=!busy&&!readOnly,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(42.dp)){Text("选择")}
+      TextButton(onClick={seedId="";page="批量整理"},enabled=!busy&&!readOnly,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(42.dp)){Text("选择")}
       Round("ArrowUpDown",if(alphabetical)"恢复原顺序" else "按名称排序"){alphabetical=!alphabetical;message=if(alphabetical)"已按名称排序" else "已恢复原顺序"}
       if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
      }
@@ -620,7 +634,7 @@ open class Main:ComponentActivity(){
        if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
       }
      }
-     page=="批量整理"->Organizer(all,groups){filter="全部";query="";page=""}
+     page=="批量整理"->Organizer(all,groups,seedId){filter="全部";query="";page=""}
      page=="坚果云备份"->Nutstore()
      page=="安全检查"->Review(all)
      tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){page=it}
@@ -708,7 +722,17 @@ open class Main:ComponentActivity(){
         val top=if(i==0||tab==1)23.dp else 0.dp
         val bottom=if(i==filtered.lastIndex||tab==1)23.dp else 0.dp
         Column(Modifier.padding(bottom=if(tab==1)14.dp else 0.dp).clip(RoundedCornerShape(top,top,bottom,bottom)).background(surfaceColor)){
-         Row(Modifier.fillMaxWidth().clickable{focus.clearFocus();selected=r.text("uid")}.heightIn(min=74.dp).padding(start=15.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+         var menu by remember{mutableStateOf(false)}
+         Box{
+          DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+           if(r.text("user").isNotEmpty())DropdownMenuItem(text={Text("复制账号")},onClick={menu=false;copy(r.text("user"))})
+           if(r.text("pass").isNotEmpty())DropdownMenuItem(text={Text("复制密码")},onClick={menu=false;copy(r.text("pass"))})
+           DropdownMenuItem(text={Text("编辑")},enabled=!busy&&!readOnly,onClick={menu=false;editTag=tag;editing=JSONObject(r.toString())})
+           DropdownMenuItem(text={Text(if(r.optBoolean("fav"))"取消收藏" else "收藏")},enabled=!busy&&!readOnly,onClick={menu=false;save(JSONObject(r.toString()).put("fav",!r.optBoolean("fav")))})
+           DropdownMenuItem(text={Text("多选")},enabled=!busy&&!readOnly,onClick={menu=false;seedId=r.text("uid");page="批量整理"})
+          }
+         }
+         Row(Modifier.fillMaxWidth().combinedClickable(onLongClickLabel="快捷操作",onLongClick={focus.clearFocus();menu=true},onClick={focus.clearFocus();selected=r.text("uid")}).heightIn(min=74.dp).padding(start=15.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
           Mark(r)
           Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
@@ -965,9 +989,9 @@ open class Main:ComponentActivity(){
    }
   }
  }
- @Composable private fun Organizer(rows:List<JSONObject>,groups:List<String>,done:()->Unit){
+ @Composable private fun Organizer(rows:List<JSONObject>,groups:List<String>,seedId:String,done:()->Unit){
   val base=remember{tag}
-  var picked by remember{mutableStateOf(setOf<String>())}
+  var picked by remember{mutableStateOf(if(seedId.isEmpty()) emptySet<String>() else setOf(seedId))}
   var group by remember{mutableStateOf<String?>(null)}
   var target by remember{mutableStateOf("")}
   var search by remember{mutableStateOf("")}
@@ -986,32 +1010,63 @@ open class Main:ComponentActivity(){
    }},done)
   }
   if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("移入回收站 "+picked.size+" 条记录？")},confirmButton={TextButton(onClick={confirm=false;applyBatch("trash")}){Text("移入回收站")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
-  LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
-   item{
-    Input("搜索平台、名称或账号",search){search=it;picked=emptySet()}
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-     (listOf<String?>(null,"")+groups).forEach{g->
-      TextButton(onClick={group=g;picked=emptySet()}){Text(g?.ifEmpty{"未分组"}?:"全部",color=if(group==g)accent else subdued)}
-     }
+  var moving by remember{mutableStateOf(false)}
+  var more by remember{mutableStateOf(false)}
+  var filtering by remember{mutableStateOf(false)}
+  val active=picked.isNotEmpty()&&!busy&&!readOnly
+  if(moving)ModalBottomSheet(onDismissRequest={moving=false}){
+   Column(Modifier.fillMaxWidth().padding(horizontal=22.dp).imePadding().navigationBarsPadding()){
+    Text("移动 "+picked.size+" 项",fontWeight=FontWeight.Bold,fontSize=21.sp)
+    Spacer(Modifier.height(12.dp))
+    Input("输入新分组名称",target){target=it}
+    LazyColumn(Modifier.weight(1f,false)){
+     items(groups){g->Row(Modifier.fillMaxWidth().clickable{target=g}.padding(14.dp)){
+      Text(g,Modifier.weight(1f),color=if(target==g)accent else LocalContentColor.current)
+      if(target==g)Text("✓",color=accent)
+     }}
     }
-    Row(verticalAlignment=Alignment.CenterVertically){
-     Text("已选 "+picked.size+" / "+visible.size,Modifier.weight(1f))
-     TextButton(onClick={picked=if(picked.size==visible.size)emptySet() else visible.map{it.text("uid")}.toSet()}){Text(if(picked.isEmpty()||picked.size!=visible.size)"全选" else "取消全选")}
-    }
-    Input("目标分组 · 留空移出分组",target){target=it}
-    Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{g->TextButton(onClick={target=g}){Text(g)}}}
-    Text("整组改名时，请先选择分组并全选，再移到新分组。",fontSize=13.sp,color=subdued)
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-     listOf("group" to (if(target.isBlank())"移出分组" else "移动分组"),"fav" to "收藏","unfav" to "取消收藏","trash" to "回收站").forEach{(op,label)->
-      TextButton(enabled=picked.isNotEmpty()&&!busy&&!readOnly,onClick={if(op=="trash")confirm=true else applyBatch(op)}){Text(label)}
-     }
+    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
+     TextButton(enabled=active,onClick={target="";moving=false;applyBatch("group")}){Text("移出分组")}
+     Button(enabled=active&&target.isNotBlank()&&target.trim() !in listOf("全部","收藏","回收站"),onClick={moving=false;applyBatch("group")}){Text("确认移动")}
     }
    }
-   itemsIndexed(visible,key={_,r->r.text("uid")}){_,r->
-    val id=r.text("uid")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(surfaceColor).clickable(enabled=!busy){picked=if(id in picked)picked-id else picked+id}.padding(13.dp),verticalAlignment=Alignment.CenterVertically){
-     Checkbox(id in picked,null)
-     Text(r.displayTitle(revealed),Modifier.padding(start=12.dp))
+  }
+  Input("搜索平台、名称或账号",search){search=it;picked=emptySet()}
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   Box(Modifier.weight(1f)){
+    TextButton(onClick={filtering=true}){Text((group?.ifEmpty{"未分组"}?:"全部分组")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
+    DropdownMenu(expanded=filtering,onDismissRequest={filtering=false}){
+     (listOf<String?>(null,"")+groups).forEach{g->DropdownMenuItem(text={Text(g?.ifEmpty{"未分组"}?:"全部分组")},onClick={filtering=false;group=g;picked=emptySet()})}
+    }
+   }
+   Text("已选 "+picked.size,color=subdued,fontSize=14.sp)
+   TextButton(enabled=visible.isNotEmpty(),onClick={picked=if(picked.size==visible.size)emptySet() else visible.map{it.text("uid")}.toSet()}){Text(if(picked.isEmpty()||picked.size!=visible.size)"全选" else "取消全选")}
+  }
+  Column(Modifier.fillMaxSize()){
+   LazyColumn(Modifier.weight(1f).clip(RoundedCornerShape(21.dp)).background(surfaceColor)){
+    if(visible.isEmpty())item{Text("没有匹配的记录",Modifier.padding(16.dp),color=subdued)}
+    itemsIndexed(visible,key={_,r->r.text("uid")}){i,r->
+     val id=r.text("uid")
+     Row(Modifier.fillMaxWidth().clickable(enabled=!busy){picked=if(id in picked)picked-id else picked+id}.padding(14.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+      Checkbox(id in picked,null)
+      Mark(r,38)
+      Column(Modifier.weight(1f)){
+       Text(r.displayTitle(revealed),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+       Text(if(revealed&&r.text("user").isNotEmpty())r.text("user") else r.text("group").ifEmpty{"未分组"},fontSize=14.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
+      }
+     }
+     if(i<visible.lastIndex)DividerLine(96)
+    }
+   }
+   Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(18.dp)){
+    Button(enabled=active,modifier=Modifier.weight(1f).height(48.dp),onClick={target="";moving=true}){Text("移动分组")}
+    Box{
+     TextButton(enabled=active,onClick={more=true}){Text("更多  ···")}
+     DropdownMenu(expanded=more,onDismissRequest={more=false}){
+      listOf("fav" to "收藏","unfav" to "取消收藏","trash" to "移入回收站").forEach{(op,label)->
+       DropdownMenuItem(enabled=active,text={Text(label)},onClick={more=false;if(op=="trash")confirm=true else applyBatch(op)})
+      }
+     }
     }
    }
   }
@@ -1023,28 +1078,47 @@ open class Main:ComponentActivity(){
   var sending by remember{mutableStateOf(false)}
   val scope=rememberCoroutineScope()
   Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-   Text("将已保存的加密密码库备份到坚果云根目录。每次新建文件，不保存应用密码。",color=subdued)
+   Text("将已保存的加密密码库备份到坚果云 Mimaji 文件夹。每次新建文件，不保存应用密码。",color=subdued)
    Input("坚果云账号",account){account=it}
    Input("第三方应用密码",secret,true){secret=it}
    Button(modifier=Modifier.fillMaxWidth(),enabled=!sending&&account.isNotBlank()&&':' !in account&&secret.isNotEmpty()&&box!=null,onClick={
     val content=checkNotNull(box).toString().toByteArray()
-    val auth=android.util.Base64.encodeToString((account.trim()+":"+secret).toByteArray(),android.util.Base64.NO_WRAP)
+    val auth=android.util.Base64.encodeToString((account.trim()+":"+secret.trim()).toByteArray(),android.util.Base64.NO_WRAP)
     val name="Mimaji-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().take(8)+".json"
     secret="";status="";sending=true
     scope.launch{
      try{
-      val code=withContext(Dispatchers.IO){
-       val c=URL("https://dav.jianguoyun.com/dav/"+name).openConnection() as HttpsURLConnection
-       try{
-        c.requestMethod="PUT";c.doOutput=true;c.instanceFollowRedirects=false;c.useCaches=false;c.readTimeout=45000;c.connectTimeout=12000
-        c.setRequestProperty("Authorization","Basic "+auth);c.setRequestProperty("If-None-Match","*");c.setRequestProperty("Content-Type","application/json")
-        c.outputStream.use{it.write(content)}
-        c.responseCode
-       }finally{c.disconnect()}
+      status="正在连接坚果云…"
+      withContext(Dispatchers.IO){
+       val client=okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(45,java.util.concurrent.TimeUnit.SECONDS).build()
+       fun send(folder:Boolean){
+        val req=okhttp3.Request.Builder().url("https://dav.jianguoyun.com/dav/Mimaji/"+(if(folder)"" else name)).header("Authorization","Basic "+auth)
+        if(folder)req.method("MKCOL",null) else req.header("If-None-Match","*").put(content.toRequestBody("application/json".toMediaType()))
+        client.newCall(req.build()).execute().use{res->
+         if(res.code !in listOf(200,201,204)&&!(folder&&res.code==405)){
+          val hint=when(res.code){
+           401->"请使用坚果云账号和第三方应用密码"
+           403->"请检查应用授权和目录写入权限"
+           404,409->"请检查 Mimaji 文件夹"
+           412->"文件冲突，请重试"
+           429->"请求过于频繁，请稍后再试"
+           507->"云空间不足"
+           else->"请检查 WebDAV 服务"
+          }
+          error((if(folder)"创建目录" else "上传")+"失败 ("+res.code+") · "+hint)
+         }
+        }
+       }
+       send(true);send(false)
       }
-      check(code in listOf(200,201,204))
       status="已备份 "+name;event("坚果云备份成功")
-     }catch(e:CancellationException){throw e}catch(e:Exception){status="上传失败，请检查网络、账号及应用密码"}finally{sending=false}
+     }catch(e:CancellationException){throw e}catch(e:Exception){status=when(e){
+      is IllegalStateException->e.message?:"备份失败"
+      is java.net.UnknownHostException->"无法解析坚果云域名，请检查 DNS"
+      is javax.net.ssl.SSLException->"坚果云安全连接失败"
+      is java.io.InterruptedIOException->"连接超时，请检查网络"
+      else->"无法连接坚果云，请检查网络"
+     }}finally{sending=false}
     }
    }){Text(if(sending)"上传中…" else "备份加密密码库")}
    Text(status)
@@ -1123,7 +1197,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.0",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.1",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
@@ -1214,16 +1288,6 @@ open class Main:ComponentActivity(){
     }
     TextButton(onClick={change(k,JSONArray(a.toString()).put(JSONObject().put("secret",true)))}){Text("添加字段")}
    }
-   Button(enabled=!busy&&item.title()!="未命名",onClick={
-    val result=JSONObject(item.toString())
-    for(k in listOf("fields","refs")){
-     val a=item.optJSONArray(k)?:continue
-     val kept=JSONArray()
-     for(i in 0 until a.length())if(a.getJSONObject(i).text("value").isNotEmpty())kept.put(a.get(i))
-     result.put(k,kept)
-    }
-    save(result,editTag)
-   },modifier=Modifier.fillMaxWidth().height(52.dp)){Text("保存修改")}
   }
  }
 }
