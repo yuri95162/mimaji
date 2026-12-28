@@ -109,6 +109,7 @@ function edit(d = empty(), isNew = false) {
           : groupChoice.startsWith('group:')
             ? groupChoice.slice(6)
             : '';
+      if(r.group!==d.group)checkGroupName(r.group);
       if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
       r.icon = val('brandId');
       r.note = val('note');
@@ -381,13 +382,34 @@ async function run(a, v, b) {
       return settings();
     case 'backup':
       return backups();
-    case 'nutstore':
-      return modal('坚果云备份',info('只上传 NAS 当前保存的加密密码库。坚果云账号与第三方应用密码将通过 NAS 发送至坚果云，不在密码集保存。每次在 Mimaji 文件夹新建一个文件。')+
-        input('davUser','坚果云账号','','注册邮箱')+input('davSecret','第三方应用密码','','请勿使用登录密码','password'),
+    case 'davForget':
+      localStorage.removeItem('mimaji.dav.v1');
+      $('#davUser').value=$('#davSecret').value='';
+      $('#davKeep').checked=false;
+      b.hidden=true;
+      return toast('已清除本机凭据');
+    case 'nutstore':{
+      if(demo||!key)return;
+      const storage='mimaji.dav.v1',aad=enc.encode('mimaji.dav.v1|'+location.origin+'|'+salt);
+      let saved=null,exists=false;
+      try{
+        const raw=localStorage.getItem(storage);
+        if(raw){
+          exists=true;
+          const data=JSON.parse(raw);
+          saved=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(data.iv),additionalData:aad},key,bytes(data.ct))));
+        }
+      }catch{}
+      if(token!==epoch||!key)return;
+      modal('坚果云备份',info('只上传 NAS 当前保存的加密密码库。坚果云账号与第三方应用密码将通过 NAS 发送至坚果云，成功后可在此浏览器加密记住。公用设备请取消勾选。')+
+        input('davUser','坚果云账号','','注册邮箱')+input('davSecret','第三方应用密码','','请勿使用登录密码','password')+
+        '<label class="check"><input id="davKeep" type="checkbox" checked>在此浏览器记住账号和应用密码</label>'+
+        (exists?action('davForget','清除本机凭据','quiet'):''),
+
         action('ok','备份加密密码库'),async()=>{
           const account=val('davUser').trim(),secret=val('davSecret').trim();
           need(account&&secret&&!account.includes(':'),'请输入账号和第三方应用密码');
-          $('#davSecret').value='';
+          const keep=$('#davKeep').checked;
           let res;
           try{res=await request('nutstore','POST',JSON.stringify({account,secret}),{'If-Match':etag})}
           catch(e){
@@ -401,15 +423,28 @@ async function run(a, v, b) {
           }
           const result=await res.json();
           if(token!==epoch)return;
-          dismiss(true);logEvent('坚果云备份','成功');toast('已备份 '+result.name);
+          let message='已备份 '+result.name;
+          try{
+            if(keep){
+              const iv=random(12);
+              const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,enc.encode(JSON.stringify({account,secret})));
+              if(token!==epoch)return;
+              localStorage.setItem(storage,JSON.stringify({iv:b64(iv),ct:b64(ct)}));
+            }else localStorage.removeItem(storage);
+          }catch{message='备份成功，本机凭据更新失败'}
+          if(token!==epoch)return;
+          dismiss(true);logEvent('坚果云备份','成功');toast(message);
         });
+      if(saved){$('#davUser').value=saved.account;$('#davSecret').value=saved.secret}
+      return;
+    }
     case 'groupsEdit':{
       const groups=groupNames();
       need(groups.length,'暂无分组，可在编辑记录时新建');
       return modal('管理分组',select('groupSource','原分组',groups.map(g=>[g,g]),groups[0])+
         input('groupDest','目标分组','','新名称或已有分组名称')+info('输入已有分组将合并。留空只移出分组，不删除记录。'),
         action('ok','确认修改'),async()=>{
-          const from=val('groupSource'),to=val('groupDest').trim();
+          const from=val('groupSource'),to=val('groupDest').trim();checkGroupName(to);
           const count=db.rows.filter(r=>!r.trash&&r.group===from).length;
           need(from!==to,'分组名称未变化');
           if(!confirm('将 '+count+' 条有效记录'+(to?'移到「'+to+'」':'移出分组')+'？'))return;

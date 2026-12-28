@@ -165,6 +165,10 @@ function batchDialog() {
   sheet.querySelector('.formbody').addEventListener('change',update);
   update();
 }
+function checkGroupName(name){
+  need(!['全部','收藏','回收站'].includes(name.trim()),'该名称已用于系统分类，请换个分组名');
+  return name.trim();
+}
 function doBatch(a) {
   let ids = selectedBatch
     ? new Set(selectedBatch)
@@ -190,7 +194,7 @@ function doBatch(a) {
               ? {
                   ...r,
                   ...(a === 'batchGroup'
-                    ? { group: val('dest').trim() }
+                    ? { group: checkGroupName(val('dest')) }
                     : a === 'batchFav'
                       ? { fav: true }
                       : { trash: a === 'batchTrash' ? now() : 0 }),

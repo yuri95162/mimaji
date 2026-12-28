@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,7 +78,9 @@ func atomic(name string, b []byte) error {
 		return e
 	}
 	if d, err := os.Open(dir); err == nil {
-		d.Sync()
+		if err := d.Sync(); err != nil && runtime.GOOS != "windows" {
+			log.Print("Data directory sync failed; verify storage")
+		}
 		d.Close()
 	}
 	return nil
@@ -271,7 +274,9 @@ func api(w http.ResponseWriter, r *http.Request) {
 		}
 		old, _ := filepath.Glob(filepath.Join(dir, "previous-*.json"))
 		for len(old) > 10 {
-			os.Remove(old[0])
+			if err := os.Remove(old[0]); err != nil {
+				log.Print("Snapshot cleanup failed; verify storage")
+			}
 			old = old[1:]
 		}
 		w.Header().Set("ETag", tag(b))
@@ -303,7 +308,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.7", s.Addr)
+	log.Println("Mimaji 1.1.8", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
