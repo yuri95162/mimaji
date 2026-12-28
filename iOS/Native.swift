@@ -257,7 +257,7 @@ struct NativeLibrary:View {
    }
    eye
    if tab==0 && filter != "回收站"{
-    Button{draft=Draft(row:fresh(),tag:tag)}label:{Image(systemName:"plus").font(.system(size:19,weight:.semibold)).foregroundColor(.white).frame(width:42,height:42).background(royal,in:Circle())}.disabled(!v.online || v.busy).accessibilityLabel("新建密码")
+    Button{guard !v.busy else{return};draft=Draft(row:fresh(),tag:tag)}label:{Image(systemName:"plus").font(.system(size:19,weight:.semibold)).foregroundColor(.white).frame(width:42,height:42).background(royal,in:Circle())}.buttonStyle(.plain).allowsHitTesting(!v.busy).disabled(!v.online).accessibilityLabel("新建密码")
    }
   }.foregroundStyle(.primary)
  }
@@ -538,7 +538,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.0").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.1").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -569,7 +569,7 @@ struct NativeLibrary:View {
       Group{
        switch tab{case 0:home;case 1:codes;case 2:generator;default:settings}
       }.insetPage()
-     }.id(tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
+     }.id(tab == 0 && sort ? -1:tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
       .onChange(of:naming){on in
        if on{DispatchQueue.main.asyncAfter(deadline:.now()+0.36){if naming{withAnimation{proxy.scrollTo("saveGenerator",anchor:.bottom)}}}}
       }
@@ -1095,40 +1095,70 @@ struct OrganizePanel:View {
   obj["rows"]=entries
   v.perform{try await v.save(obj,base:base);done();dismiss()}
  }
+ @State private var moving=false
+ var target:String{dest.trimmingCharacters(in:.whitespacesAndNewlines)}
  var body:some View{
   NavigationStack{
-   List{
-    Section{
-     Menu(source == "" ? "未分组":(source ?? "全部分组")){
+   VStack(spacing:0){
+    HStack{
+     Menu{
       Button("全部分组"){source=nil;ids=[]}
       Button("未分组"){source="";ids=[]}
       ForEach(groups,id:\.self){g in Button(g){source=g;ids=[]}}
+     }label:{HStack{Text(source == "" ? "未分组":(source ?? "全部分组")).lineLimit(1);Image(systemName:"chevron.down").font(.caption)}}
+     Spacer()
+     Button(!ids.isEmpty && ids.count==visible.count ? "取消全选":"全选"){
+      ids=ids.count==visible.count ? []:Set(visible.map{$0.identity})
+     }.disabled(visible.isEmpty)
+    }.padding(.horizontal,20).frame(height:46)
+    List{
+     if visible.isEmpty{Text("没有匹配的记录").foregroundStyle(.secondary)}
+     ForEach(visible,id:\.identity){r in
+      Button{if !ids.insert(r.identity).inserted{ids.remove(r.identity)}}label:{
+       HStack(spacing:12){
+        Image(systemName:ids.contains(r.identity) ? "checkmark.circle.fill":"circle").font(.title3).foregroundColor(ids.contains(r.identity) ? blue:muted)
+        Mark(row:r,size:36)
+        VStack(alignment:.leading,spacing:4){
+         Text(v.shown ? r.caption:r.safeTitle).font(.headline).lineLimit(1)
+         Text(v.shown && !r.str("user").isEmpty ? r.str("user"):(r.str("group").isEmpty ? "未分组":r.str("group"))).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+        Spacer()
+       }.frame(minHeight:48).contentShape(Rectangle())
+      }.buttonStyle(.plain)
      }
-     TextField("搜索平台、名称或账号",text:$search).onChange(of:search){_ in ids=[]}
-     Button("全选当前结果 · \(visible.count)"){ids=Set(visible.map{$0.identity})}
-    }
-    Section{
-     HStack{
-      TextField("新分组名称",text:$dest)
-      Menu("已有分组"){ForEach(groups,id:\.self){g in Button(g){dest=g}}}
-     }
-     Button(dest.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "移出分组":"移动到「"+dest+"」"){apply("group")}
-     Menu("更多操作"){
-      Button("收藏"){apply("fav")}
-      Button("取消收藏"){apply("unfav")}
-      Button("移入回收站",role:.destructive){confirm=true}
-     }
-    }header:{Text("已选 \(ids.count) 条")}footer:{Text("整组改名时，选择来源分组并全选，再移到新分组。")}.disabled(ids.isEmpty)
-    if !v.message.isEmpty{Text(v.message).foregroundStyle(.secondary)}
-    ForEach(visible,id:\.identity){r in
-     Button{if !ids.insert(r.identity).inserted{ids.remove(r.identity)}}label:{
-      Label(v.shown ? r.caption:r.safeTitle,systemImage:ids.contains(r.identity) ? "checkmark.circle.fill":"circle")
-     }
-    }
-   }.navigationTitle("批量整理").navigationBarTitleDisplayMode(.inline)
-    .toolbar{Button("关闭"){dismiss()}}.disabled(v.busy)
-    .onAppear{base=v.snapshot?.tag ?? ""}
+    }.listStyle(.plain).scrollDismissesKeyboard(.immediately)
+    if !v.message.isEmpty{Text(v.message).font(.footnote).foregroundStyle(.secondary)}
+   }.searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"搜索平台、名称或账号")
+    .onChange(of:search){_ in ids=[]}
+    .navigationTitle(ids.isEmpty ? "选择密码":"已选 \(ids.count) 项").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}}}
+    .safeAreaInset(edge:.bottom){
+     HStack(spacing:18){
+      Button{dest="";moving=true}label:{Label("移动分组",systemImage:"folder").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
+      Menu{
+       Button("收藏"){apply("fav")}
+       Button("取消收藏"){apply("unfav")}
+       Button("移入回收站",role:.destructive){confirm=true}
+      }label:{Label("更多",systemImage:"ellipsis.circle").frame(minHeight:44)}
+     }.padding(.horizontal,20).padding(.vertical,10).background(.regularMaterial).disabled(ids.isEmpty || !v.online)
+    }.disabled(v.busy)
+    .onAppear{if base.isEmpty{base=v.snapshot?.tag ?? ""}}
     .confirmationDialog("移入回收站 \(ids.count) 条记录？",isPresented:$confirm,titleVisibility:.visible){Button("移入回收站",role:.destructive){apply("trash")}}
+    .sheet(isPresented:$moving){
+     NavigationStack{
+      Form{
+       Section("新建或选择分组"){TextField("输入新分组名称",text:$dest)}
+       Section{
+        ForEach(groups,id:\.self){g in Button{dest=g}label:{HStack{Text(g);Spacer();if g==target{Image(systemName:"checkmark")}}}}
+       }
+       Button("移出分组"){dest="";moving=false;apply("group")}
+      }.navigationTitle("移动 \(ids.count) 项").navigationBarTitleDisplayMode(.inline)
+       .toolbar{
+        ToolbarItem(placement:.cancellationAction){Button("取消"){moving=false}}
+        ToolbarItem(placement:.confirmationAction){Button("移动"){moving=false;apply("group")}.disabled(target.isEmpty || ["全部","收藏","回收站"].contains(target))}
+       }.disabled(v.busy || !v.online)
+     }.presentationDetents([.medium,.large])
+    }
   }
  }
 }
@@ -1150,27 +1180,43 @@ struct CloudPanel:View {
      Button(sending ? "正在上传…":"备份加密密码库"){sending=true}
       .disabled(sending || account.isEmpty || account.contains(":") || secret.isEmpty)
      Text(status).font(.footnote)
-    }footer:{Text("只上传已保存的加密密码库至坚果云根目录，每次新建文件。应用密码不会保存。")}
+    }footer:{Text("只上传已保存的加密密码库至坚果云 Mimaji 文件夹，每次新建文件。应用密码不会保存。")}
    }.navigationTitle("坚果云备份").navigationBarTitleDisplayMode(.inline)
     .toolbar{Button("关闭"){dismiss()}}
     .task(id:sending){
      guard sending else{return}
      defer{sending=false;secret=""}
+     status="正在连接坚果云…"
      let name="Mimaji-"+String(stamp())+"-"+String(UUID().uuidString.prefix(8))+".json"
      let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
      defer{session.invalidateAndCancel()}
      do{
       guard let box=v.snapshot?.box else{throw Issue("无快照")}
-      var req=URLRequest(url:URL(string:"https://dav.jianguoyun.com/dav/"+name)!,timeoutInterval:45)
+      let user=account.trimmingCharacters(in:.whitespacesAndNewlines)
+      let password=secret.trimmingCharacters(in:.whitespacesAndNewlines)
+      guard !user.isEmpty && !password.isEmpty else{throw Issue("请填写账号和第三方应用密码")}
+      var req=URLRequest(url:URL(string:"https://dav.jianguoyun.com/dav/Mimaji/")!,timeoutInterval:45)
+      req.httpMethod="MKCOL"
+      req.setValue("Basic "+Data((user+":"+password).utf8).base64EncodedString(),forHTTPHeaderField:"Authorization")
+      let (_,folder)=try await session.data(for:req)
+      let code=(folder as? HTTPURLResponse)?.statusCode ?? 0
+      guard [200,201,204,405].contains(code) else{status=davError(code,"创建目录");return}
+      status="正在上传加密备份…"
+      req.url=req.url?.appendingPathComponent(name)
       req.httpMethod="PUT"
-      req.setValue("Basic "+Data((account+":"+secret).utf8).base64EncodedString(),forHTTPHeaderField:"Authorization")
       req.setValue("*",forHTTPHeaderField:"If-None-Match")
       req.setValue("application/json",forHTTPHeaderField:"Content-Type")
       let (_,res)=try await session.upload(for:req,from:JSONEncoder().encode(box))
-      guard let http=res as? HTTPURLResponse,[200,201,204].contains(http.statusCode) else{throw Issue("上传失败")}
+      let result=(res as? HTTPURLResponse)?.statusCode ?? 0
+      guard [200,201,204].contains(result) else{status=davError(result,"上传");return}
       status="已备份 "+name;v.event("坚果云备份成功")
-     }catch{status="上传失败，请检查网络、账号及应用密码"}
+     }catch{status="坚果云连接失败 · "+error.localizedDescription}
     }
   }
  }
+}
+
+private func davError(_ code:Int,_ stage:String)->String{
+ let hints=[401:"请使用坚果云账号和第三方应用密码",403:"请检查应用授权和目录写入权限",404:"未找到备份目录",409:"请检查 Mimaji 文件夹",412:"文件冲突，请重试",429:"请求过于频繁，请稍后再试",507:"云空间不足"]
+ return stage+"失败 ("+String(code)+") · "+(hints[code] ?? "请检查 WebDAV 服务")
 }
