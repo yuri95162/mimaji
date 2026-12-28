@@ -250,7 +250,7 @@ struct NativeLibrary:View {
    Text(name).font(.system(size:30,weight:.bold)).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.7)
    Spacer(minLength:2)
    if tab==0{
-    Button{organize=true}label:{Image(systemName:"checklist").frame(width:40,height:44)}.accessibilityLabel("批量整理").disabled(!v.online || v.busy)
+    Button{v.message="";organize=true}label:{Image(systemName:"checklist").frame(width:40,height:44)}.accessibilityLabel("批量整理").disabled(!v.online || v.busy)
     Button{sort.toggle();v.message=sort ? "已按名称排序":"已恢复原顺序"}label:{
      Image(systemName:"arrow.up.arrow.down").font(.system(size:17,weight:.medium)).foregroundColor(sort ? blue:muted).frame(width:44,height:44)
     }.accessibilityLabel(sort ? "恢复原顺序":"按名称排序")
@@ -623,7 +623,7 @@ struct NativeLibrary:View {
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
    if Date().timeIntervalSince(v.lastAction)>Double(v.data?["timeout"] as? Int ?? 5)*60{v.lock();return}
-   if draft==nil && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
+   if draft==nil && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
   }}
  }
 }
