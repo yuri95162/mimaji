@@ -234,6 +234,9 @@ open class Main:ComponentActivity(){
   }
  }
  private suspend fun request(path:String,body:String?=null,base:String?=null,server:String=host):Reply{
+  val grant=if(server==host&&(path.startsWith("/api/inbox")||path.startsWith("/api/mailcode"))){
+   checkNotNull(db){"请先解锁密码库"}.optString("mailGrant").takeIf{it.matches(Regex("[0-9a-f]{64}"))}
+  }else null
   val sid=session
   val validator=if(path=="/api/vault"&&body==null&&box!=null)tag else ""
   return withContext(Dispatchers.IO){
@@ -241,6 +244,7 @@ open class Main:ComponentActivity(){
    try{
     c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.useCaches=false
     c.setRequestProperty("X-Mimaji","1")
+    if(grant!=null)c.setRequestProperty("X-Mimaji-Mail",grant)
     if(server==host&&sid!=null)c.setRequestProperty("Cookie",sid)
     if(validator.isNotEmpty())c.setRequestProperty("If-None-Match",validator)
     if(base!=null)c.setRequestProperty("If-Match",base)
@@ -252,6 +256,7 @@ open class Main:ComponentActivity(){
      200,204->Reply(c.inputStream.bufferedReader().use{it.readText()},c.getHeaderField("ETag"),c.getHeaderField("Set-Cookie")?.substringBefore(';'))
      304->Reply("",validator,null)
      401->error("请验证设备访问码")
+     403->error("访问被拒绝，请同步密码库并核对授权")
      412->error("其他设备已修改，请先核对最新版本")
      else->error("服务响应 "+c.responseCode)
     }

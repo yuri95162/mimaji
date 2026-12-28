@@ -162,6 +162,12 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   guard let url=URL(string:host+path) else{throw Issue("服务地址无效")}
   var r=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
   r.setValue("1",forHTTPHeaderField:"X-Mimaji")
+  if path.hasPrefix("/api/inbox") || path.hasPrefix("/api/mailcode"){
+   guard open else{throw Issue("请先解锁密码库")}
+   if let token=data?["mailGrant"] as? String,token.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil{
+    r.setValue(token,forHTTPHeaderField:"X-Mimaji-Mail")
+   }
+  }
   r.httpBody=body
   r.httpMethod=tag != nil ? "PUT":body == nil ? "GET":"POST"
   r.setValue(tag,forHTTPHeaderField:"If-Match")
@@ -173,6 +179,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   switch h.statusCode{
   case 200,204,304:return (bytes,h)
   case 401:needsCode=true;online=false;throw Issue("请验证设备访问码")
+  case 403:throw Issue("访问被拒绝，请同步密码库并核对授权")
   case 412:conflict=true;online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
   case 429:throw Issue("尝试过多，请稍后再试")
   default:throw Issue("服务返回 HTTP \(h.statusCode)")
