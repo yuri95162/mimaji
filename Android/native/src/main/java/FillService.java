@@ -45,7 +45,7 @@ public class FillService extends AutofillService {
    Fields f=new Fields();
    for(int i=0;i<form.getWindowNodeCount();i++)f.scan(form.getWindowNodeAt(i).getRootViewNode(),"");
    if(!Objects.equals(f.userDomain,f.domain))f.user=null;
-   if(f.pass==null||f.passwords!=1||cancel.isCanceled()){cb.onSuccess(null);return;}
+   if(f.domain.isEmpty()||f.pass==null||f.passwords!=1||cancel.isCanceled()){cb.onSuccess(null);return;}
    Intent intent=new Intent(this,FillActivity.class).putExtra("pkg",target).putExtra("domain",f.domain)
     .putExtra("userId",f.user).putExtra("passId",f.pass);
    PendingIntent auth=PendingIntent.getActivity(this,new java.security.SecureRandom().nextInt(),intent,
