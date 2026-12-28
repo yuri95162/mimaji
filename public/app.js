@@ -208,6 +208,10 @@ const select = (k, title, arr, v) =>
   `<label class="input"><span>${esc(title)}</span><div><select id="${k}">${arr.map(([id, t]) => `<option value="${esc(id)}" ${id == v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>`;
 async function request(path = 'vault', method = 'GET', body, headers = {}, signal) {
   let res;
+  if(/^(inbox|mailcode)(?:[/?]|$)/.test(path)){
+    need(db&&key&&!demo,'请先解锁密码库');
+    if(/^[0-9a-f]{64}$/.test(db.mailGrant))headers={...headers,'X-Mimaji-Mail':db.mailGrant};
+  }
   try {
     res = await fetch('/api/' + path, {
       method,

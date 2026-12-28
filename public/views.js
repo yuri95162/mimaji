@@ -295,7 +295,7 @@ function settings() {
         `<label class="check"><input type="checkbox" id="privacy" ${db.privacy ? 'checked' : ''}>解锁后默认隐藏详情（所有设备）</label>` +
       (demo
         ? info('演示库使用虚构数据，修改仅本次有效。')
-        : option('change', '更换主密码', 'KeyRound') + option('logout', '断开此设备', 'LogOut')) +
+        : option('change', '更换主密码', 'KeyRound') + option('mailGrant','邮件访问保护','LockKeyhole') + option('logout', '断开此设备', 'LogOut')) +
         option('groupsEdit','管理分组','Folder') +
         option('showEventLog', '查看操作及登录日志', 'List') +
         (legacyCount

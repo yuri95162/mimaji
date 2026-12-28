@@ -220,6 +220,17 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(401)
 		return
 	}
+	// Optional second credential. It is stored inside the encrypted vault, never in the session.
+	if strings.HasPrefix(r.URL.Path, "/api/inbox") || strings.HasPrefix(r.URL.Path, "/api/mailcode") {
+		if expected := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256")); expected != "" {
+			supplied := r.Header.Get("X-Mimaji-Mail")
+			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(supplied)))
+			if len(supplied) != 64 || subtle.ConstantTimeCompare([]byte(expected), []byte(digest)) != 1 {
+				fail(403)
+				return
+			}
+		}
+	}
 	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/log" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" {
 		locked = false
 		mu.Unlock()

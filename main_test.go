@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -461,5 +463,30 @@ func TestPendingBodyDoesNotBlockReads(t *testing.T) {
 	w.Close()
 	if <-result != 412 {
 		t.Fatal("stale upload accepted")
+	}
+}
+
+func TestMailGrant(t *testing.T) {
+	c := testSession(t)
+	grant := string(bytes.Repeat([]byte("a"), 64))
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(grant))))
+	for _, path := range []string{"/api/inbox", "/api/inbox/log", "/api/inbox/detail", "/api/inbox/delete", "/api/mailcode", "/api/mailcode/detail"} {
+		for _, key := range []string{"", grant + "x", string(bytes.Repeat([]byte("b"), 64)), grant} {
+			req := httptest.NewRequest("GET", path, nil)
+			req.AddCookie(c)
+			req.Header.Set("X-Mimaji", "1")
+			req.Header.Set("X-Mimaji-Mail", key)
+			w := httptest.NewRecorder()
+			api(w, req)
+			if key != grant && w.Code != 403 {
+				t.Fatal(path, w.Code)
+			}
+			if key == grant && path == "/api/inbox" && w.Code != 200 {
+				t.Fatal(path, w.Code)
+			}
+		}
+	}
+	if requestVault(c, "GET", nil, "").Code != 204 {
+		t.Fatal("mail grant must not affect vault")
 	}
 }

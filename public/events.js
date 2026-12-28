@@ -395,6 +395,16 @@ async function run(a, v, b) {
       return settings();
     case 'backup':
       return backups();
+    case 'mailGrant':{
+      if(!key||demo)return;
+      const hex=data=>Array.from(data,x=>x.toString(16).padStart(2,'0')).join('');
+      if(!/^[0-9a-f]{64}$/.test(db.mailGrant)){
+        return modal('邮件访问保护',info('生成随机授权码，存入加密密码库。完成后重新打开此设置，按提示配置 NAS。需所有设备升级后再启用。'),action('ok','生成并保存'),()=>commit({...db,mailGrant:hex(random(32))},'已保存，请重新打开邮件访问保护查看配置'));
+      }
+      const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(db.mailGrant))));
+      if(token!==epoch)return;
+      return modal('邮件访问保护',info('已生成授权码。只有在 NAS 设置下列环境变量并重建服务后才会强制验证。旧客户端无法读取邮件。后台收件不受影响。')+'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">MIMAJI_MAIL_GRANT_SHA256='+hash+'</pre>'+info('恢复旧备份或更换密码库前请确保保留带授权码的备份。'),action('close','关闭'));
+    }
     case 'davForget':
       localStorage.removeItem('mimaji.dav.v1');
       $('#davUser').value=$('#davSecret').value='';
