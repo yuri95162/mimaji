@@ -1,3 +1,4 @@
+const originalFields=new WeakMap();
 let customIndex = 0,
   editorSource = null,
   draftBox = null;
@@ -7,7 +8,7 @@ function custom(f = { name: '', value: '', secret: true }) {
 }
 function linkedValues(){
   return $$('#linkedRows .custom').map(n=>({
-    name:n.querySelector('input').value.trim(),
+    ...originalFields.get(n),name:n.querySelector('input').value.trim(),
     value:n.querySelector('textarea').value,
     secret:n.querySelector('[type=checkbox]').checked
   }));
@@ -19,6 +20,9 @@ function maskEditor(){
     if(el)el.type=hide?'password':'text';
   }
   sheet.querySelector('.formbody').classList.toggle('maskEditor',hide);
+  if(!CSS.supports('-webkit-text-security','disc'))sheet.querySelectorAll('textarea').forEach(el=>{
+    el.readOnly=hide;el.title=hide?'请使用顶部显示按钮后再编辑':'';
+  });
   sheet.querySelector('.privacy-toggle').outerHTML=privacyButton();
 }
 function edit(d = empty(), isNew = false) {
@@ -129,7 +133,7 @@ function edit(d = empty(), isNew = false) {
       }
       r.fields = $$('#customs .custom')
         .map((n) => ({
-          name: n.querySelector('input').value.trim(),
+          ...originalFields.get(n),name: n.querySelector('input').value.trim(),
           value: n.querySelector('textarea').value,
           secret: n.querySelector('[type=checkbox]').checked,
         }))
@@ -140,11 +144,11 @@ function edit(d = empty(), isNew = false) {
       );
       const address = val('mailBoxInput').trim();
       need(!r.fields.some(f=>f.name==='取码邮箱'), '请使用上方的取码邮箱栏');
-      if (address) r.fields.push({name:'取码邮箱',value:address,secret:false});
+      if (address) r.fields.push({...d.fields.find(f=>f.name==='取码邮箱'),name:'取码邮箱',value:address,secret:false});
       if (d.pass && d.pass !== r.pass)
         r.history = [{ name: date(now()) + ' 替换', value: d.pass, secret: true }, ...d.history].slice(
           0,
-          5,
+          d.history.length>5 ? d.history.length+1 : 5,
         );
       if (
         r.user &&
@@ -182,6 +186,9 @@ function edit(d = empty(), isNew = false) {
   top.querySelector('.ib:last-child').replaceWith(sheet.querySelector('footer [data-a=ok]'));
   sheet.querySelector('footer').remove();
   editorSource = { d, isNew };
+  const original=d.fields.filter(f=>f.name!=='取码邮箱');
+  $$('#customs .custom').forEach((n,i)=>originalFields.set(n,original[i]));
+  $$('#linkedRows .custom').forEach((n,i)=>originalFields.set(n,d.refs[i]));
   sheet.querySelectorAll('[data-a=see]').forEach(el=>el.remove());
   sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
   maskEditor();
@@ -257,7 +264,7 @@ async function run(a, v, b) {
     );
   }
   const patch = (p, msg, after) =>
-    commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p } : x)) }, msg, after);
+    commit({ ...db, rows: db.rows.map((x) => (x.uid === selected ? { ...x, ...p, changed:now() } : x)) }, msg, after);
   switch (a) {
     case 'previewToken':return previewToken();
     case 'clearToken':$('#tokenSeed').value='';$('#tokenTitle').value='';$('#tokenPreview').hidden=true;return;
@@ -272,9 +279,15 @@ async function run(a, v, b) {
       return commit({...db,rows:[row,...db.rows]},'动态口令已保存',()=>{selected=row.uid;q='';});
     }
     case 'singleLookup':if(val('singleAddress').trim())return queryMail(val('singleAddress').trim());return;
-    case 'refreshMail':return currentMail?.refresh();
+    case 'refreshMail':return currentMail?currentMail.refresh():resumeMail();
     case 'moreMail':return currentMail?.more();
-    case 'mailCode':return go('mail');
+    case 'mailCode':{
+      const address=mailBox(db.rows.find(row=>row.uid===v)||d);
+      requestedMailbox=address;
+      go('mail');
+      return;
+    }
+    case 'allMail':return queryMail();
     case 'deleteMail':{
       if(!confirm('从 NAS 删除这封邮件？所有设备都将同步移除。'))return;
       const panel=currentMail;
@@ -724,6 +737,8 @@ for (let name of ['keydown', 'pointerdown', 'wheel', 'touchstart'])
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     document.body.classList.add('away');
+    if(db && mode==='mail'){stopMail();$('#mailResult')?.replaceChildren()}
+    if(db && now()-last>=db.timeout*60000){lock();return}
     if (db) {
       detail();
       for (let x of $$('input[type=text]'))
@@ -732,6 +747,7 @@ document.addEventListener('visibilitychange', () => {
   } else {
     if (db && now() - last >= db.timeout * 60000) lock();
     document.body.classList.remove('away');
+    resumeMail();
     tick();
     refresh();
   }

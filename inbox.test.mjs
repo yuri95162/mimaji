@@ -41,3 +41,9 @@ assert.equal(seenIDs.size,36)
 db.splice(3,0,msg(37))
 assert.ok((await scan(4,36)).includes(37))
 console.log("PASS reordered IDs, head and historical replay, overlapping pages, new arrival and unchanged pages")
+
+db=[msg(501),{...msg(502),toEmail:'foreign@example.net'},msg(503)]
+assert.deepEqual(await scan(2),[503,501])
+db[1]=msg(502)
+assert.deepEqual(await scan(2),[503,502,501])
+console.log('PASS isolated bad row and replay after correction')

@@ -101,7 +101,7 @@ function normalize(obj) {
         need(Array.isArray(x[k]));
         r[k] = x[k].map((f) => {
           need(f && typeof f.value === 'string');
-          return { name: String(f.name ?? ''), value: f.value, secret: f.secret !== false };
+          return { ...f, name: String(f.name ?? ''), value: f.value, secret: f.secret !== false };
         });
       } else if (typeof r[k] === 'string') r[k] = String(x[k]);
       else if (typeof r[k] === 'number') {
@@ -112,10 +112,10 @@ function normalize(obj) {
     need(/^[\w-]{1,80}$/.test(r.uid) && !seen.has(r.uid), '记录编号缺失或重复');
     seen.add(r.uid);
     if (!types.includes(r.kind)) r.kind = '其他资料';
-    return r;
+    return {...x,...r};
   });
   return {
-    rows,
+    ...obj, rows,
     timeout: [1, 5, 10, 15, 30].includes(obj.timeout) ? obj.timeout : 5,
     privacy: !!obj.privacy,
   };

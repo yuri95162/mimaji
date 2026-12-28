@@ -163,6 +163,7 @@ function dismiss(force = false) {
   sheet.replaceChildren();
   modalFn = null;
   queueMicrotask(syncBack);
+  queueMicrotask(resumeMail);
   return true;
 }
 function modal(title, body, footer = '', fn = null) {
@@ -244,7 +245,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.8</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.9</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -321,7 +322,7 @@ function start(data, k, s, t, example = false) {
 }
 function lock() {
   stopMail();
-  recent.clear();
+  requestedMailbox='';recent.clear();
   genState = null;
   resetPhone();
   clearTimeout(pressTimer);
@@ -364,14 +365,27 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
       sync = '已同步';
     } catch (e) {
       if (epoch !== token) return;
+      let uncertain=!e.status||e.status>=500;
+      if(uncertain){
+        try{
+          const check=await request('vault');
+          const saved=await check.json();
+          if(epoch!==token)return;
+          if(saved.ct===box.ct&&saved.salt===box.salt&&saved.iv===box.iv&&check.headers.get('ETag')){
+            etag=check.headers.get('ETag');key=newKey;salt=newSalt;sync='已同步';
+            db=d;failed=null;dismiss(true);after();draw();syncBack();toast('已从 NAS 确认保存');return;
+          }
+        }catch{}
+        if(epoch!==token)return;
+      }
       failed = box;
-      sync = '未保存';
+      sync = uncertain?'待确认':'未保存';
       statusBar();
       modal(
-        '修改未写入 NAS',
+        uncertain?'保存结果待确认':e.status===412?'其他设备已更新密码库':'修改未写入 NAS',
         info(e.message) +
           info(
-            '你的编辑没有覆盖服务器版本。请先下载本次修改的加密副本，再重新加载密码库。副本使用本次设置的主密码。',
+            '请先下载本次修改的加密副本，再重新加载密码库。副本使用本次设置的主密码。',
           ) +
           action('rescue', '下载未保存的加密副本', 'secondary wide', 'Download'),
         action('reload', '重新加载', 'primary'),
@@ -455,7 +469,12 @@ function download(box, kind = '备份') {
 function mailBox(d) {
   return d?.fields?.find(f => f.name === '取码邮箱')?.value?.trim() || '';
 }
-let currentMail;
+let currentMail,requestedMailbox='';
+const mailboxViews=new WeakMap();
+function resumeMail(){
+  const view=$('#inboxPage');
+  if(db&&!demo&&mode==='mail'&&view&&!document.hidden&&!sheet.open&&!currentMail)queryMail(mailboxViews.get(view)||'');
+}
 function stopMail() {
   if (!currentMail) return;
   currentMail.controller.abort();
@@ -483,18 +502,23 @@ function drawInbox(){
   root.classList.add('inboxWorkspace');
   root.innerHTML=(mobileView?'':'<aside>'+sidebar()+'</aside>')+
     '<main class="listpane inboxPane">'+head+'<section id="records"></section>'+(mobileView?tabs():'')+'</main><section id="detail" hidden></section>';
-  if(reusable){$('#records').append(old);return;}
+  if(reusable&&!requestedMailbox){$('#records').append(old);return;}
   stopMail();
   $('#records').innerHTML='<div id="inboxPage" data-hidden="'+isHidden()+'">'+
     '<div class="mailCompose"><div class="row mailTop">'+I('Envelope',21)+'<strong class="grow clip">全部收件地址</strong>'+
     btn('refreshMail','RefreshCw','刷新邮件','ib')+'</div><p id="mailStatus" role="status"></p></div>'+
     '<h2>收件箱</h2><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
-  queryMail();
+  const address=requestedMailbox;requestedMailbox='';queryMail(address);
 }
 function queryMail(address="") {
   if(demo)return toast('请先连接你的私人密码库');
   stopMail();
-  $('#inboxPage .mailTop strong').textContent='全部收件地址';
+  const view=$('#inboxPage');
+  if(!view||!db||document.hidden)return;
+  mailboxViews.set(view,address);
+  view.querySelector('[data-a=allMail]')?.remove();
+  if(address)view.querySelector('.mailTop').insertAdjacentHTML('beforeend',action('allMail','全部','quiet'));
+  $('#inboxPage .mailTop strong').textContent=address?(isHidden()?'••••••':address):'全部收件地址';
   const panel = currentMail = {controller:new AbortController()};
   const status = $('#mailStatus'), result = $('#mailResult');
   result.replaceChildren();

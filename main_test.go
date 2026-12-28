@@ -408,3 +408,58 @@ func TestNutstore(t *testing.T) {
 		t.Fatal("unexpected request count")
 	}
 }
+
+func TestArchiveIsolation(t *testing.T) {
+	testSession(t)
+	var a, b inboxState
+	if err := a.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	good := letter{ID: 1, To: "a@example.org", Text: "synthetic"}
+	if a.receive([]letter{good, {ID: 2, To: "invalid"}}) == nil || len(a.items) != 0 {
+		t.Fatal("partial validation")
+	}
+	if err := a.receive([]letter{good, {ID: 2, To: "b@example.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomic(a.filename(1), []byte("corrupt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.load("example.org"); err != nil || len(b.items) != 1 || b.items[2].ID != 2 {
+		t.Fatal("healthy entry unavailable", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, a.filename(1))); string(data) != "corrupt" {
+		t.Fatal("original removed")
+	}
+}
+func TestPendingBodyDoesNotBlockReads(t *testing.T) {
+	c := testSession(t)
+	r, w := io.Pipe()
+	defer w.Close()
+	req := httptest.NewRequest("PUT", "/api/vault", r)
+	req.Header.Set("X-Mimaji", "1")
+	req.Header.Set("If-None-Match", "*")
+	req.AddCookie(c)
+	result := make(chan int, 1)
+	go func() { rec := httptest.NewRecorder(); api(rec, req); result <- rec.Code }()
+	data := sampleBox(2)
+	w.Write(data[:1])
+	read := make(chan int, 1)
+	go func() { read <- requestVault(c, "GET", nil, "").Code }()
+	select {
+	case status := <-read:
+		if status != 204 {
+			t.Fatal(status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("read blocked")
+	}
+	if requestVault(c, "PUT", sampleBox(3), "*").Code != 204 {
+		t.Fatal("write blocked")
+	}
+	w.Write(data[1:])
+	w.Close()
+	if <-result != 412 {
+		t.Fatal("stale upload accepted")
+	}
+}

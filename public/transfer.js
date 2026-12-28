@@ -192,7 +192,7 @@ function doBatch(a) {
           rows: db.rows.map((r) =>
             ids.has(r.uid)
               ? {
-                  ...r,
+                  ...r,changed:now(),
                   ...(a === 'batchGroup'
                     ? { group: checkGroupName(val('dest')) }
                     : a === 'batchFav'
@@ -260,11 +260,11 @@ function holdEditor() {
   r.refs=linkedValues();r.legacyRaw=val('rawNote');r.linkCleared=!r.link&&!!(editorSource.d.link||r.linkCleared||$('#link').dataset.edited);
   if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
   r.fields = $$('#customs .custom').map((n) => ({
-    name: n.querySelector('input').value,
+    ...originalFields.get(n),name: n.querySelector('input').value,
     value: n.querySelector('textarea').value,
     secret: n.querySelector('[type=checkbox]').checked,
   }));
-  if(val('mailBoxInput'))r.fields.push({name:'取码邮箱',value:val('mailBoxInput'),secret:false});
+  if(val('mailBoxInput'))r.fields.push({...editorSource.d.fields.find(f=>f.name==='取码邮箱'),name:'取码邮箱',value:val('mailBoxInput'),secret:false});
   draftBox = seal({ r, isNew: editorSource.isNew, etag }, key, salt).catch(() => null);
 }
 async function resumeEditor(held, k, version) {

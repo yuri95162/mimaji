@@ -96,7 +96,7 @@ func initStore() {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		log.Fatal(err)
 	}
-	code = os.Getenv("MIMAJI_ACCESS")
+	code = strings.TrimSpace(os.Getenv("MIMAJI_ACCESS"))
 	if code == "" {
 		b, err := os.ReadFile(filepath.Join(dir, "access.txt"))
 		if os.IsNotExist(err) {
@@ -146,6 +146,35 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(403)
 		return
 	}
+	// Read network bodies outside the store lock. Validate the session and ETag again below.
+	var login, upload []byte
+	var loginErr error
+	if r.URL.Path == "/api/connect" && r.Method == "POST" {
+		login, loginErr = io.ReadAll(http.MaxBytesReader(w, r.Body, 512))
+	}
+	if r.URL.Path == "/api/vault" && r.Method == "PUT" {
+		c, err := r.Cookie("mmj")
+		if err != nil {
+			fail(401)
+			return
+		}
+		mu.Lock()
+		expires := sessions[c.Value]
+		mu.Unlock()
+		if !time.Now().Before(expires) {
+			fail(401)
+			return
+		}
+		upload, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if err != nil {
+			fail(413)
+			return
+		}
+		if !valid(upload) {
+			fail(400)
+			return
+		}
+	}
 	mu.Lock()
 	locked := true
 	defer func() {
@@ -174,7 +203,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			fail(429)
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 512))
+		data, err := login, loginErr
 		if err != nil || subtle.ConstantTimeCompare(data, []byte(code)) != 1 {
 			failures = append(failures, now)
 			fail(401)
@@ -252,15 +281,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			fail(412)
 			return
 		}
-		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-		if e != nil {
-			fail(413)
-			return
-		}
-		if !valid(b) {
-			fail(400)
-			return
-		}
+		b := upload
 		if !missing {
 			n := fmt.Sprintf("previous-%019d.json", now.UnixNano())
 			if atomic(n, current) != nil {
@@ -294,6 +315,7 @@ func main() {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
@@ -308,7 +330,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.8", s.Addr)
+	log.Println("Mimaji 1.1.9", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -457,6 +479,10 @@ func (s *inboxState) load(root string) error {
 	s.offline = true
 	b, err := os.ReadFile(filepath.Join(dir, "inbox.key"))
 	if os.IsNotExist(err) {
+		existing, scanErr := filepath.Glob(filepath.Join(dir, "inbox-*.bin"))
+		if scanErr != nil || len(existing) > 0 {
+			return fmt.Errorf("missing inbox key")
+		}
 		if _, e := os.Stat(filepath.Join(dir, "inbox.cursor")); !os.IsNotExist(e) {
 			return fmt.Errorf("missing inbox key")
 		}
@@ -492,6 +518,7 @@ func (s *inboxState) load(root string) error {
 	} else if err != nil || json.Unmarshal(history, &s.history) != nil || s.history.Root != root || s.history.Deleted == nil {
 		return fmt.Errorf("invalid inbox history")
 	}
+	bad := 0
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -506,11 +533,15 @@ func (s *inboxState) load(root string) error {
 		}
 		m, err := s.read(id)
 		if err != nil || m.ID != id {
-			return fmt.Errorf("inbox integrity error")
+			bad++
+			continue
 		}
 		m.Text = ""
 		s.items[id] = m
 		s.ids = append(s.ids, id)
+	}
+	if bad > 0 {
+		s.record("损坏邮件已跳过，原文件保留", bad)
 	}
 	sort.Slice(s.ids, func(i, j int) bool { return s.ids[i] > s.ids[j] })
 	return nil
@@ -596,9 +627,18 @@ func (s *inboxState) list(q url.Values) map[string]any {
 	}
 	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(s.ids), "lastSuccess": s.lastSuccess}
 }
+func validLetter(m letter, root string) bool {
+	local, domain, ok := strings.Cut(strings.ToLower(m.To), "@")
+	return m.ID > 0 && m.ID <= 9007199254740991 && ok && local != "" && domainPattern.MatchString(domain) && (domain == root || strings.HasSuffix(domain, "."+root))
+}
 func (s *inboxState) receive(batch []letter) error {
 	s.Lock()
 	defer s.Unlock()
+	for _, m := range batch {
+		if !validLetter(m, s.root) {
+			return fmt.Errorf("invalid message")
+		}
+	}
 	start := s.revision
 	defer func() {
 		if n := s.revision - start; n > 0 {
@@ -655,7 +695,7 @@ func (s *inboxState) syncMail(token string) bool {
 	if resp.StatusCode != 200 {
 		return false
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	var page struct {
 		OK     bool
 		Items  []letter
@@ -666,7 +706,20 @@ func (s *inboxState) syncMail(token string) bool {
 	if err != nil || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
 		return false
 	}
-	if s.receive(page.Items) != nil {
+	good := make([]letter, 0, len(page.Items))
+	for _, m := range page.Items {
+		if validLetter(m, s.root) {
+			good = append(good, m)
+		}
+	}
+	if skipped := len(page.Items) - len(good); skipped > 0 {
+		s.Lock()
+		s.record("跳过无效邮件", skipped)
+		s.Unlock()
+		page.Head = ""
+		page.Window = ""
+	}
+	if s.receive(good) != nil {
 		return false
 	}
 	s.known[1] = page.Head
@@ -719,10 +772,15 @@ func startInbox() {
 		return
 	}
 	if len(token) < 32 || !domainPattern.MatchString(root) {
+		if root != "" || token != "" {
+			log.Print("Mail configuration incomplete; check domain and pairing")
+		}
 		return
 	}
 	if inbox.load(root) != nil {
 		inbox.key = nil
+		inbox.items = map[int64]letter{}
+		inbox.ids = nil
 		log.Print("Mail archive unavailable")
 		return
 	}

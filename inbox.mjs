@@ -15,6 +15,10 @@ export async function mimajiInbox(request, env) {
   if(!Number.isSafeInteger(after)||after<0)return fail(400);
   if(!/^[a-z0-9.-]+$/.test(domain)||!String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(s=>s.trim()).includes(domain))return fail(403);
   if(!await checkRate(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429);
+  const valid=m=>{
+    const parts=String(m?.toEmail||'').toLowerCase().split('@');
+    return Number.isSafeInteger(Number(m?.emailId))&&Number(m.emailId)>0&&parts.length===2&&!!parts[0]&&parts[1]===domain;
+  };
   const size=10;
   async function page(num,includeBody=false,latest=false,scan=false){
     const r=await fetch(env.CM_API_BASE+'/public/emailList',{
@@ -24,7 +28,7 @@ export async function mimajiInbox(request, env) {
     if(!r.ok)throw Error();
     const obj=await r.json();
     if(obj.code!==200||!Array.isArray(obj.data))throw Error();
-    for(const m of obj.data)if(Number(m.emailId)<=0||!Number.isSafeInteger(Number(m.emailId))||!String(m.toEmail).toLowerCase().endsWith('@'+domain))throw Error();
+    if(!scan && obj.data.some(m=>!valid(m)))throw Error();
     return obj.data;
   }
   try{
@@ -41,10 +45,10 @@ export async function mimajiInbox(request, env) {
       if(!Number.isSafeInteger(scan)||scan<2||scan>1000000)return fail(400);
       async function windowAt(num,known){
         let rows=await page(num,false,false,true);
-        const ids=()=>rows.map(m=>String(m.emailId)).join(',');
+        const ids=()=>rows.map(m=>valid(m)?String(m.emailId):'-').join(',');
         const changed=rows.length>0 && ids()!==known;
         if(changed)rows=await page(num,true,false,true);
-        return {key:ids(),full:rows.length===size,items:changed?render(rows):[]};
+        return {key:ids(),full:rows.length===size,items:changed?render(rows.filter(valid)):[]};
       }
       const head=await windowAt(1,request.headers.get('X-Inbox-Head'));
       const window=head.full ? await windowAt(scan,request.headers.get('X-Inbox-Page')) : {items:[],key:'',full:false};

@@ -49,3 +49,14 @@
 *.jks
 !/inbox.test.mjs
 !/.github/workflows/test-115.yml
+
+!/recovery.go
+!/recovery_test.go
+!/compose.test.yaml
+!/inbox.mjs
+!/.github/workflows/native.yml
+!/.github/workflows/android-audit.yml
+!/.github/workflows/ios-audit.yml
+!/iOS/sample.json
+!/iOS/AutoFill.entitlements
+!/iOS/simulator.sh

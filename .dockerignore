@@ -19,3 +19,5 @@ public/**
 !public/transfer.js
 !public/views.js
 !public/wall.svg
+
+!recovery.go

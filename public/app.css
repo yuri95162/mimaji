@@ -2217,7 +2217,9 @@ dialog #notice {
   #detail .toolbar{gap:3px;padding-inline:8px}
   #detail .toolbar .pill{padding-inline:9px}
 }
-.formbody.maskEditor textarea{color:transparent;text-shadow:none;caret-color:var(--ink);-webkit-text-security:disc}
+.formbody.maskEditor textarea{color:transparent;text-shadow:none;caret-color:#1677ed;-webkit-text-security:disc}
+@supports (-webkit-text-security:disc){.formbody.maskEditor textarea{color:inherit}}
+@supports not (-webkit-text-security:disc){.formbody.maskEditor textarea{background:#e8edf6;cursor:not-allowed}}
 .formbody.maskEditor textarea::selection{color:transparent}
 .mailItem .mailSubject{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:16px;line-height:1.45;margin:12px 0 6px;font-weight:600}
 .mailItem .mailMeta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}

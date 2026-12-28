@@ -222,11 +222,12 @@ function detail() {
   tick();
 }
 async function tick() {
-  if (!db || document.hidden) return;
+  if (!db) return;
   if (now() - last >= db.timeout * 60000) {
     lock();
     return;
   }
+  if(document.hidden)return;
   if($('#tokenPreview') && !$('#tokenPreview').hidden) previewToken();
   for (let n of $$('[data-code]')) {
     if (!db || !n.getClientRects().length) continue;
@@ -284,7 +285,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.8</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.9</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
