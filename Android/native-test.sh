@@ -29,6 +29,10 @@ s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synth
   check(Device(this,host).restoreSession()=="sid=synthetic")
   check(Device(this,"https://other.invalid").restoreSession()==null)
   device.clearSession()
+  check(device.saveDav("sample","demo"))
+  check(Device(this,host).restoreDav("sample")=="demo")
+  check(Device(this,host).restoreDav("other")==null)
+  check(device.clearDav() && device.restoreDav("sample")==null)
   box=JSONObject(assets.open("sample.json").bufferedReader().use{it.readText()})
   host="https://nas.example.com";readOnly=false;quick=false
   when(intent.getStringExtra("shot")){

@@ -474,7 +474,7 @@ open class Main:ComponentActivity(){
      val target=u.toString()
      check(request("/healthz",server=target).body.trim()=="ok"){"服务地址不正确"}
      if(target!=host){
-      pending=null;events.clear();device.forget();device.clearCache();device.clearSession();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
+      pending=null;events.clear();device.forget();device.clearCache();device.clearSession();device.clearDav();session=null;quick=false;box=null;tag="";host=target;device=Device(this@Main,host)
       prefs.edit().putString("origin",host).apply()
      }
      prefs.edit().putString("serverName",alias.trim()).apply()
@@ -502,7 +502,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.1",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.2",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -599,7 +599,11 @@ open class Main:ComponentActivity(){
      Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";page.isNotEmpty()->page;tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(edit!=null)Button(enabled=!busy&&edit.title()!="未命名",onClick={
-    val result=JSONObject(edit.toString())
+    val groupName=edit.text("group").trim()
+    if(groupName in listOf("全部","收藏","回收站")&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
+     message="该名称已用于系统分类，请换个分组名";return@Button
+    }
+    val result=JSONObject(edit.toString()).put("group",groupName)
     for(k in listOf("fields","refs")){
      val a=edit.optJSONArray(k)?:continue
      val kept=JSONArray()
@@ -1072,20 +1076,32 @@ open class Main:ComponentActivity(){
   }
  }
  @Composable private fun Nutstore(){
-  var account by remember{mutableStateOf("")}
-  var secret by remember{mutableStateOf("")}
+  val salt=box?.getString("salt")?:return
+  val stored=remember(salt){runCatching{device.restoreDav(salt)?.let{JSONObject(it)}}.getOrNull()}
+  var account by remember(salt){mutableStateOf(stored?.optString("account")?:"")}
+  var secret by remember(salt){mutableStateOf(stored?.optString("secret")?:"")}
+  var keep by remember(salt){mutableStateOf(true)}
+  var saved by remember(salt){mutableStateOf(stored!=null)}
   var status by remember{mutableStateOf("")}
   var sending by remember{mutableStateOf(false)}
   val scope=rememberCoroutineScope()
   Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-   Text("将已保存的加密密码库备份到坚果云 Mimaji 文件夹。每次新建文件，不保存应用密码。",color=subdued)
-   Input("坚果云账号",account){account=it}
-   Input("第三方应用密码",secret,true){secret=it}
+   Text("将已保存的加密密码库备份到坚果云 Mimaji 文件夹。成功后可在本机加密记住凭据。",color=subdued)
+   Input("坚果云账号",account){if(!sending)account=it}
+   Input("第三方应用密码",secret,true){if(!sending)secret=it}
+   Row(verticalAlignment=Alignment.CenterVertically){
+    Text("在本机记住账号和应用密码",Modifier.weight(1f))
+    Switch(checked=keep,onCheckedChange={keep=it},enabled=!sending)
+   }
+   if(saved)TextButton(enabled=!sending,onClick={
+    if(device.clearDav()){account="";secret="";saved=false;keep=false;status="已清除"}else status="清除失败，请重试"
+   }){Text("清除本机凭据")}
    Button(modifier=Modifier.fillMaxWidth(),enabled=!sending&&account.isNotBlank()&&':' !in account&&secret.isNotEmpty()&&box!=null,onClick={
     val content=checkNotNull(box).toString().toByteArray()
     val auth=android.util.Base64.encodeToString((account.trim()+":"+secret.trim()).toByteArray(),android.util.Base64.NO_WRAP)
     val name="Mimaji-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().take(8)+".json"
-    secret="";status="";sending=true
+    val credentials=JSONObject().put("account",account.trim()).put("secret",secret.trim()).toString()
+    status="";sending=true
     scope.launch{
      try{
       status="正在连接坚果云…"
@@ -1111,7 +1127,10 @@ open class Main:ComponentActivity(){
        }
        send(true);send(false)
       }
-      status="已备份 "+name;event("坚果云备份成功")
+      val ok=if(keep)device.saveDav(salt,credentials) else device.clearDav()
+      if(ok)saved=keep
+      if(!keep)secret=""
+      status=if(ok)"已备份 "+name else "备份成功，本机凭据更新失败";event("坚果云备份成功")
      }catch(e:CancellationException){throw e}catch(e:Exception){status=when(e){
       is IllegalStateException->e.message?:"备份失败"
       is java.net.UnknownHostException->"无法解析坚果云域名，请检查 DNS"
@@ -1197,7 +1216,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.1",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.2",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

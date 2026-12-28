@@ -58,6 +58,35 @@ final class Device {
    return new String(c.doFinal(Base64.decode(s.getString("data",""),0)),"UTF-8");
   }catch(Exception e){clearSession();return null;}
  }
+ private static final String DAV="mimaji.dav.1";
+ public boolean clearDav(){
+  boolean ok=main.getSharedPreferences("dav",0).edit().clear().commit();
+  try{keys().deleteEntry(DAV);}catch(Exception ignored){}
+  return ok;
+ }
+ public boolean saveDav(String salt,String cookie){
+  clearDav();
+  if(cookie==null)return false;
+  try{
+   KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");
+   gen.init(new KeyGenParameterSpec.Builder(DAV,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+   Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+   c.init(Cipher.ENCRYPT_MODE,gen.generateKey());c.updateAAD((origin+"|"+salt).getBytes("UTF-8"));
+   return main.getSharedPreferences("dav",0).edit().putString("iv",encode(c.getIV()))
+    .putString("data",encode(c.doFinal(cookie.getBytes("UTF-8")))).commit();
+  }catch(Exception e){return false;}
+ }
+ public String restoreDav(String salt){
+  SharedPreferences s=main.getSharedPreferences("dav",0);
+  if(!s.contains("data"))return null;
+  try{
+   Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+   c.init(Cipher.DECRYPT_MODE,keys().getKey(DAV,null),new GCMParameterSpec(128,Base64.decode(s.getString("iv",""),0)));
+   c.updateAAD((origin+"|"+salt).getBytes("UTF-8"));
+   return new String(c.doFinal(Base64.decode(s.getString("data",""),0)),"UTF-8");
+  }catch(Exception e){clearDav();return null;}
+ }
  public boolean enabled(){return origin.equals(prefs.getString("host",""));}
  public void forget(){
   prefs.edit().clear().commit();
