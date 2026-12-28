@@ -288,7 +288,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.3", s.Addr)
+	log.Println("Mimaji 1.1.4", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -501,9 +501,46 @@ func (s *inboxState) syncMail(token string) bool {
 	}
 	return s.receive(page.Items) == nil
 }
+
+// Seed once in a dedicated Docker volume. Only the verifier is logged for pairing.
+func inboxCredential() (string, error) {
+	token := strings.TrimSpace(os.Getenv("MIMAJI_INBOX_TOKEN"))
+	if token != "" || os.Getenv("MIMAJI_INBOX_PAIR") != "1" {
+		return token, nil
+	}
+	const name = "/run/mimaji-private/mail.key"
+	b, e := os.ReadFile(name)
+	if os.IsNotExist(e) {
+		b = make([]byte, 32)
+		rand.Read(b)
+		f, e := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if e != nil {
+			return "", e
+		}
+		_, e = f.Write(b)
+		if err := f.Close(); err != nil {
+			return "", err
+		}
+		if e != nil {
+			return "", e
+		}
+	} else if e != nil {
+		return "", e
+	}
+	if len(b) != 32 {
+		return "", fmt.Errorf("invalid mail key")
+	}
+	token = fmt.Sprintf("%x", b)
+	log.Printf("Inbox verifier %x", sha256.Sum256([]byte(token)))
+	return token, nil
+}
 func startInbox() {
 	root := strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))
-	token := strings.TrimSpace(os.Getenv("MIMAJI_INBOX_TOKEN"))
+	token, err := inboxCredential()
+	if err != nil {
+		log.Print("Inbox pairing unavailable")
+		return
+	}
 	if len(token) < 32 || !domainPattern.MatchString(root) {
 		return
 	}
@@ -514,8 +551,15 @@ func startInbox() {
 	}
 	go func() {
 		for {
+			prev := inbox.cursor
 			ok := inbox.syncMail(token)
 			inbox.Lock()
+			if ok && (inbox.offline || prev != inbox.cursor) {
+				log.Printf("Inbox sync OK, archived %d", len(inbox.items))
+			}
+			if !ok && !inbox.offline {
+				log.Print("Inbox sync interrupted")
+			}
 			inbox.offline = !ok
 			inbox.Unlock()
 			if ok {

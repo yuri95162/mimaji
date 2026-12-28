@@ -1,6 +1,6 @@
 [2.0.3 双端原生预览版使用和构建指南](Android/native/README.md)。以下移动端说明适用于 1.x 版本。
 
-# 密码集 1.1.3 ｜ 个人版
+# 密码集 1.1.4 ｜ 个人版
 
 密码集是一款在个人 NAS 上运行的网页密码管理器。电脑与手机共用一个加密库，支持 Linux AMD64，只需一个 Docker 容器。
 
@@ -15,7 +15,7 @@
 在仓库根目录执行以下命令。使用预制部署包时，请直接看下方导入镜像的步骤。
 
 ```sh
-docker build --platform linux/amd64 -t mimaji:1.1.3 .
+docker build --platform linux/amd64 -t mimaji:1.1.4 .
 docker compose up -d
 ```
 
@@ -23,7 +23,7 @@ docker compose up -d
 
 ## 手机客户端
 
-在 [移动端发布页](https://github.com/yuri95162/mimaji/releases/tag/v1.1.3) 获取 Android APK 与需自行签名的 iOS IPA。两端都直接连接密码集的 HTTPS 服务，首次验证使用数据目录内的 access.txt。NAS 继续使用原 Docker 项目。
+在 [移动端发布页](https://github.com/yuri95162/mimaji/releases/tag/v1.1.4) 获取 Android APK 与需自行签名的 iOS IPA。两端都直接连接密码集的 HTTPS 服务，首次验证使用数据目录内的 access.txt。NAS 继续使用原 Docker 项目。
 
 - [Android 10+ 使用与构建](Android/README.md)
 - [iOS 16+ 侧载与构建](iOS/README.md)
@@ -31,7 +31,7 @@ docker compose up -d
 ## 从旧版更新
 
 1. 在「导入与备份」中下载当前加密备份，再从 NAS 单独备份原有数据。确认旧容器的 /data 使用哪个卷或主机目录。自定义挂载、证书、端口和访问码配置都要保留。
-2. 在线更新可拉取原项目的 latest。离线更新时导入发布页的 tar，将原项目的 image 设为 `ghcr.io/yuri95162/mimaji:1.1.3`。若按下文为镜像添加了本地短标签，也可使用 `mimaji:1.1.3`。在原项目目录执行 docker compose up -d。图形管理器可在原项目内修改标签并重新创建容器。禁止同时启动两个写同一数据目录的实例。不要删除旧数据卷。
+2. 在线更新可拉取原项目的 latest。离线更新时导入发布页的 tar，将原项目的 image 设为 `ghcr.io/yuri95162/mimaji:1.1.4`。若按下文为镜像添加了本地短标签，也可使用 `mimaji:1.1.4`。在原项目目录执行 docker compose up -d。图形管理器可在原项目内修改标签并重新创建容器。禁止同时启动两个写同一数据目录的实例。不要删除旧数据卷。
 3. 重新连接时仍使用原有设备访问码和主密码。核对账号后再使用。新版本增加手动图标选择，若用早期版本重新保存数据，选择的图标可能会重置为自动。
 
 ## 手机端操作
@@ -63,9 +63,9 @@ docker compose up -d
 
 ```sh
 sha256sum -c SHA256SUMS.txt
-docker load -i mimaji-1.1.3-linux-amd64.tar
-docker tag ghcr.io/yuri95162/mimaji:1.1.3 mimaji:1.1.3
-docker image inspect mimaji:1.1.3 --format '{{.Os}}/{{.Architecture}}'
+docker load -i mimaji-1.1.4-linux-amd64.tar
+docker tag ghcr.io/yuri95162/mimaji:1.1.4 mimaji:1.1.4
+docker image inspect mimaji:1.1.4 --format '{{.Os}}/{{.Architecture}}'
 docker compose up -d
 docker compose ps
 curl -fsS http://127.0.0.1:17890/healthz
@@ -73,11 +73,11 @@ curl -fsS http://127.0.0.1:17890/healthz
 
 应看到 linux/amd64 和 ok。若 NAS 没有 sha256sum，可使用管理界面的校验工具。若旧版 Compose 不支持 pull_policy，导入镜像后删除 YAML 中这一行再创建项目。
 
-**图形界面**　先在 NAS 容器管理器的本地镜像页导入 tar，将 compose.yaml 的 image 改成 `ghcr.io/yuri95162/mimaji:1.1.3` 后再创建项目。选择“加载镜像”而非“从文件系统导入”。无需额外拉取基础镜像。界面不支持 Compose 时可使用下列等效命令，两种方式选一种。
+**图形界面**　先在 NAS 容器管理器的本地镜像页导入 tar，将 compose.yaml 的 image 改成 `ghcr.io/yuri95162/mimaji:1.1.4` 后再创建项目。选择“加载镜像”而非“从文件系统导入”。无需额外拉取基础镜像。界面不支持 Compose 时可使用下列等效命令，两种方式选一种。
 
 ```sh
 docker volume create mimaji_data
-docker run -d --name mimaji --restart unless-stopped --read-only --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:17890:8080 -v mimaji_data:/data mimaji:1.1.3
+docker run -d --name mimaji --restart unless-stopped --read-only --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:17890:8080 -v mimaji_data:/data mimaji:1.1.4
 ```
 
 镜像的运行用户为 10001:10001。默认命名卷 mimaji_data 挂载到 /data。若改成主机文件夹，请使用空的专用目录，将写权限授予该 UID 和 GID，勿对整个 NAS 目录递归改权限。一个目录只运行一个实例。不要把数据目录作为网页目录或公共共享目录。容器为最小化镜像，不含 shell、cat 或包管理器。
@@ -138,7 +138,7 @@ ssh -N -L 17890:127.0.0.1:17890 USER@NAS_IP
 
 ## 版本管理与发布
 
-运行 `python version.py` 检查版本。要发布下一版，执行一次 `python version.py --next`，然后检查改动并重新构建镜像。脚本需要 Python 3.10 或更高版本，仅维护源码时使用。末位每次加一，满十进一，例如 1.1.3 升到 1.1.3。Git 标签使用 `v` 加版本号，镜像使用 `mimaji:` 加版本号。
+运行 `python version.py` 检查版本。要发布下一版，执行一次 `python version.py --next`，然后检查改动并重新构建镜像。脚本需要 Python 3.10 或更高版本，仅维护源码时使用。末位每次加一，满十进一，例如 1.1.4 升到 1.1.4。Git 标签使用 `v` 加版本号，镜像使用 `mimaji:` 加版本号。
 
 仅将干净的源码目录提交到 GitHub 仓库。Git 忽略规则不会过滤网页拖入的文件，也不会保护已跟踪文件。数据卷、个人配置、密钥、备份、旧版离线网页和解锁码都应放在仓库外。发布包可作为 GitHub Release 附件单独上传。
 
@@ -152,9 +152,9 @@ ssh -N -L 17890:127.0.0.1:17890 USER@NAS_IP
 
 ### 收件箱
 
-在原收信 Worker 中接入 `inbox.mjs`。建立单独的 D1 绑定 `MIMAJI_QUEUE`，在该数据库执行一次 `inbox.sql`。将至少 32 字节随机值作为 Worker Secret 和 NAS 私有环境变量 `MIMAJI_INBOX_TOKEN`，不能提交到仓库或发送给客户端。保留 NAS 上的 `MIMAJI_MAIL_DOMAIN`，值为自有邮箱域名。请勿将接口加入公共缓存或 CORS。
+将 `inbox.mjs` 中的 mimajiInbox 函数放入已有 Cloud-Mail Worker，复用其 checkRate、extractCode、stripTags。在 fetch 解析 URL 后加入 `if(url.pathname==='/api/mimaji-inbox')return mimajiInbox(request,env)`。该接口独立校验 NAS 的服务凭据，不能放在公共缓存中。
 
-- 收信处理器解析完成后，在成功返回前调用 `await enqueue(env, { to: message.to, from: message.from, subject, text, code })`。使用信封收件人，正文提供纯文本。只对本人域名的邮件调用。
-- 在原 fetch 入口的公共路由之前加入 `if (new URL(request.url).pathname === '/api/mimaji-inbox') return inbox(request, env)`，并从模块导入上述函数。保留原有邮件处理逻辑。
-- NAS 后台从 https://mail.example.org/api/mimaji-inbox 增量拉取新邮件（实际域名来自配置）。仅接入之后的邮件入队。Worker 在下次请求收到已落盘游标后清理中转副本。每批 10 封，每封最多 48000 个正文字符，不含附件。单一 NAS 消费，不能复用给多个独立的 NAS。
+- 推荐为 /run/mimaji-private 挂载独立 Docker 命名卷并设置 MIMAJI_INBOX_PAIR=1，服务首次启动自动生成随机密钥，仅在启动日志中提供 Inbox verifier 对应的 MIMAJI_KEY_HASH。保留该卷供后续升级使用。
+- 也可以为 NAS 设置 `MIMAJI_INBOX_TOKEN`（32 字节随机值的小写十六进制表示）及 `MIMAJI_MAIL_DOMAIN`。Worker 设置 `MIMAJI_KEY_HASH`（对前述 64 字符令牌本身计算 SHA-256，输出小写十六进制）及 `MIMAJI_DOMAIN`（须在 ALLOW_DOMAINS 中）。不要把令牌放进 URL、前端或版本库。
+- NAS 从该域 mail 子域的 /api/mimaji-inbox 自动补收历史邮件和增量邮件，仅接收所配置域的收件地址。每批 10 封，按 ID 递增去重，每封正文保留前 48000 字符。无附件。使用原有 CM_API_BASE 和 CM_PUBLIC_TOKEN，不需要设置 D1。
 - 邮件归档与主密码库分开，使用 NAS 数据目录内独立的 AES-GCM 密钥加密。已授权的设备会话可读取和删除归档。保护整个数据目录，备份应包含 inbox.key、inbox.cursor 和 inbox-*.bin。删除仅影响 NAS 归档，不删除原邮箱邮件和备份。修改域名或重建队列前需要迁移归档与游标。
