@@ -78,6 +78,7 @@ func site(_ s:String)->URL?{
 }
 func destination(_ row:Row)->URL?{
  if !row.str("link").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{return site(row.str("link"))}
+ if row["linkCleared"] as? Bool == true{return nil}
  for key in ["platform","name"]{
   let label=row.str(key).precomposedStringWithCompatibilityMapping.trimmingCharacters(in:.whitespacesAndNewlines)
   if label.range(of:#"^(https?://|(\d{1,3}\.){3}\d{1,3}([:/?#]|$)|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([:/?#]|$))"#,options:.regularExpression) != nil,let url=site(label){return url}
@@ -246,7 +247,6 @@ struct NativeLibrary:View {
  var eye:some View{PrivacyControl()}
  func header(_ name:String)->some View{
   HStack(spacing:5){
-   
    Text(name).font(.system(size:30,weight:.bold)).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.7)
    Spacer(minLength:2)
    if tab==0{
@@ -776,10 +776,10 @@ struct Editor:View{
    Form{
     Section{HStack{Spacer();Mark(row:d.row,size:62);Spacer()}}.listRowBackground(Color.clear)
     Section("登录信息"){ForEach(["platform","name","user","pass","link"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
-     VStack(alignment:.leading){Text(names[k]!).font(.caption).foregroundStyle(.secondary)
-      if k != "platform" && !v.shown{SecureField("未填写",text:text)}
-      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled()}
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+     VStack(alignment:.leading){Text(names[k] ?? k).font(.caption).foregroundStyle(.secondary)
+      if k != "platform" && !v.shown{SecureField("未填写",text:text).id(k)}
+      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
     Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
@@ -791,12 +791,12 @@ struct Editor:View{
       if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
       else{SecureField("邮箱地址",text:binding)}
      }
-    ForEach(["group","totp","note","tags"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+    ForEach(["group","totp","note","tags","expires","state"],id:\.self){k in
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
-      Text(names[k]!).font(.caption).foregroundColor(muted)
+      Text(names[k] ?? k).font(.caption).foregroundColor(muted)
       if k != "group" && !v.shown{SecureField("未填写",text:text)}
-      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled()}
+      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
     Menu("选择已有分组"){Button("移出分组"){d.row["group"]="";v.checkpoint(d.row,tag:d.tag)};ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}

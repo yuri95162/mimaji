@@ -73,6 +73,7 @@ private fun site(raw:String):Uri?=runCatching{
 }.getOrNull()
 private fun destination(row:JSONObject):Uri?{
  if(row.text("link").isNotBlank())return site(row.text("link"))
+ if(row.optBoolean("linkCleared"))return null
  for(k in listOf("platform","name")){
   val text=java.text.Normalizer.normalize(row.text(k),java.text.Normalizer.Form.NFKC).trim()
   if(Regex("""^(https?://|(\d{1,3}\.){3}\d{1,3}([:/?#]|$)|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}([:/?#]|$))""").containsMatchIn(text))site(text)?.let{return it}
@@ -1026,7 +1027,7 @@ open class Main:ComponentActivity(){
    Input("坚果云账号",account){account=it}
    Input("第三方应用密码",secret,true){secret=it}
    Button(modifier=Modifier.fillMaxWidth(),enabled=!sending&&account.isNotBlank()&&':' !in account&&secret.isNotEmpty()&&box!=null,onClick={
-    val content=box.toString().toByteArray()
+    val content=checkNotNull(box).toString().toByteArray()
     val auth=android.util.Base64.encodeToString((account.trim()+":"+secret).toByteArray(),android.util.Base64.NO_WRAP)
     val name="Mimaji-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().take(8)+".json"
     secret="";status="";sending=true
@@ -1165,8 +1166,10 @@ open class Main:ComponentActivity(){
  @Composable private fun Editor(r:JSONObject,groups:List<String>){
   var item by remember(r.text("uid")){mutableStateOf(JSONObject(r.toString()))}
   fun change(k:String,value:Any){
-   item=JSONObject(item.toString()).put(k,value)
-   checkpoint(item)
+   val latest=JSONObject(item.toString()).put(k,value)
+   if(k=="link")latest.put("linkCleared",value.toString().isBlank())
+   item=latest
+   checkpoint(latest)
   }
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=15.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Mark(item,62)}
@@ -1175,7 +1178,7 @@ open class Main:ComponentActivity(){
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
-      Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}
+      androidx.compose.runtime.key(k){Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}}
       if(k=="pass")TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
       if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={change("group","")}){Text("移出分组")};groups.forEach{g->TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,g);checkpoint(item)}){Text(g)}}}
      }
@@ -1190,6 +1193,8 @@ open class Main:ComponentActivity(){
      item=JSONObject(item.toString()).put("fields",next);checkpoint(item)
     }
    }}
+   Input("到期日期",item.text("expires"),!revealed){change("expires",it)}
+   Input("状态",item.text("state"),!revealed){change("state",it)}
    Input("原始说明",item.text("legacyRaw"),!revealed){change("legacyRaw",it)}
    for(k in listOf("fields","refs")){
     val a=item.optJSONArray(k)?:JSONArray()
