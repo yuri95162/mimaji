@@ -16,11 +16,14 @@ struct CodeView:View {
    }else{Text("无法识别验证码密钥").foregroundStyle(.orange)}
   }
  }
- static func code(_ input:String,_ date:Date)->(String,Int)?{
+ struct Config:Equatable{
+  let bytes:Data,algo:String,digits:Int,period:Int
+ }
+ static func config(_ input:String)->Config?{
   var secret=input.trimmingCharacters(in:.whitespacesAndNewlines)
   var period=30,digits=6,algo="SHA1"
   if secret.lowercased().hasPrefix("otpauth://"){
-   guard let url=URLComponents(string:secret),url.host=="totp" else{return nil}
+   guard let url=URLComponents(string:secret),url.host?.lowercased()=="totp" else{return nil}
    func param(_ k:String)->String?{url.queryItems?.first{$0.name==k}?.value}
    secret=param("secret") ?? ""
    period=Int(param("period") ?? "30") ?? 0
@@ -30,12 +33,20 @@ struct CodeView:View {
   guard (10...300).contains(period),[6,8].contains(digits) else{return nil}
   let alphabet=Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
   var bytes=Data(),bits=0,n=0,count=0
-  for char in secret.uppercased() where !char.isWhitespace && char != "-" && char != "="{
+  secret=secret.uppercased().filter{!$0.isWhitespace && $0 != "-"}
+  while secret.last=="="{secret.removeLast()}
+  for char in secret{
    guard let v=alphabet.firstIndex(of:char) else{return nil}
    n=(n<<5)|v;bits+=5;count+=1
    if bits>=8{bits-=8;bytes.append(UInt8(truncatingIfNeeded:n>>bits))}
   }
   guard !bytes.isEmpty,![1,3,6].contains(count%8) else{return nil}
+  guard ["SHA1","SHA256","SHA512"].contains(algo) else{return nil}
+  return Config(bytes:bytes,algo:algo,digits:digits,period:period)
+ }
+ static func code(_ input:String,_ date:Date)->(String,Int)?{
+  guard let c=config(input) else{return nil}
+  let bytes=c.bytes,algo=c.algo,digits=c.digits,period=c.period
   let t=Int(date.timeIntervalSince1970)
   let key=SymmetricKey(data:bytes)
   var counter=UInt64(t/period).bigEndian

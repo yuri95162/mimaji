@@ -324,7 +324,7 @@ struct NativeLibrary:View {
       ForEach(keys,id:\.self){k in
        if k=="link",let url=destination(r){
         HStack(spacing:0){
-         let value=r.str(k).isEmpty ? url.absoluteString:r.str(k)
+         let value=url.absoluteString
          VStack(alignment:.leading,spacing:6){
           Text("网址").font(.caption).foregroundStyle(.secondary)
           Text(v.shown ? value:"••••••••")
@@ -408,7 +408,7 @@ struct NativeLibrary:View {
  }
  var dynamicCodes:some View{
   LazyVStack(spacing:14){
-   QuickToken(copy:copy)
+   QuickToken(copy:copy,open:{path.append($0)})
    if !rows.isEmpty{Text("已保存的口令").font(.headline).frame(maxWidth:.infinity,alignment:.leading)}
    ForEach(rows,id:\.identity){r in
     VStack(spacing:0){
@@ -495,6 +495,15 @@ struct NativeLibrary:View {
      option("key",.teal,"系统自动填充",!v.hasProvider ? "缺少扩展":v.sharedURL==nil ? "检查签名":v.sharing ? "已共享":"设置")
     }
     Divider().padding(.leading,44)
+    HStack(spacing:12){SymbolTile(name:"eye.slash",color:blue)
+     Toggle("解锁后默认隐藏",isOn:Binding(get:{v.data?["privacy"] as? Bool ?? false},set:{flag in
+      guard var obj=v.data else{return}
+      obj["privacy"]=flag
+      let base=tag
+      v.perform{try await v.save(obj,base:base);v.shown = !flag}
+     })).disabled(v.busy || !v.online)
+    }.frame(minHeight:56)
+    Divider().padding(.leading,44)
     HStack(spacing:12){SymbolTile(name:"faceid",color:.indigo)
      Toggle("生物识别",isOn:Binding(get:{quick},set:{on in if on{v.perform{try v.enable();v.message="已启用生物识别"}}else{Quick.forget();v.message="已关闭生物识别";v.event("关闭生物识别")}})).disabled(v.busy)
     }.frame(minHeight:56)
@@ -513,12 +522,12 @@ struct NativeLibrary:View {
     Divider().padding(.leading,44)
     Button{bin=true}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
     Divider().padding(.leading,44)
-    Button{logs=true}label:{option("list.bullet.rectangle",.teal,"本机活动","本次运行")}
+    Button{logs=true}label:{option("list.bullet.rectangle",.teal,"活动日志","本机与收件")}
     Divider().padding(.leading,44)
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.5").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.0.9").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -575,9 +584,7 @@ struct NativeLibrary:View {
    Button("永久删除回收站全部记录",role:.destructive){clearTrash()}
    Button("取消",role:.cancel){}
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
-  .sheet(isPresented:$logs){
-   NavigationStack{List(v.events.indices,id:\.self){i in Text(v.events[i]).font(.subheadline)}.navigationTitle("本机活动").toolbar{Button("完成"){logs=false}}}
-  }
+  .sheet(isPresented:$logs){ActivityPanel()}
   .onAppear{showDraft=v.resumeDraft() != nil}
   .alert("恢复未保存的编辑？",isPresented:$showDraft){
    Button("继续编辑"){draft=v.resumeDraft()}
@@ -752,6 +759,10 @@ struct Editor:View{
     ToolbarItem(placement:.cancellationAction){Button("取消"){v.pending=nil;close()}.disabled(v.busy)}
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
+     if !row.str("totp").isEmpty && row.str("totp") != (v.entries.first{$0.identity==row.identity}?.str("totp") ?? ""){
+      guard let config=CodeView.config(row.str("totp")),config.bytes.count>=5 else{v.message="请输入有效的 Base32 密钥或 otpauth:// 链接";return}
+      if v.entries.contains(where:{!$0.deleted && $0.identity != row.identity && CodeView.config($0.str("totp"))==config}){v.message="此口令已保存，请在验证码页查看";return}
+     }
      if let old=v.entries.first(where:{$0.identity==row.identity})?.str("pass"),!old.isEmpty,old != row.str("pass"){
       row["history"]=[["name":"历史密码","value":old,"secret":true] as Row]+(row["history"] as? [Row] ?? [])
      }
@@ -776,9 +787,29 @@ extension Dictionary where Key==String,Value==Any{
   }
  }
 }
+struct ActivityPanel:View {
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var dismiss
+ @State private var lines=["正在加载…"]
+ var body:some View{
+  NavigationStack{
+   List{
+    Section("NAS 收件 · 北京时间"){ForEach(lines.indices,id:\.self){i in Text(lines[i]).font(.subheadline)}}
+    Section("本机活动"){ForEach(v.events.indices,id:\.self){i in Text(v.events[i]).font(.subheadline)}}
+   }.navigationTitle("活动日志").toolbar{Button("完成"){dismiss()}}
+  }.task{
+   do{
+    let (bytes,_)=try await v.send("/api/inbox/log")
+    let rows=try JSONDecoder().decode([String].self,from:bytes)
+    lines=rows.isEmpty ? ["暂无收件日志"]:rows
+   }catch{lines=["暂时无法读取，请检查连接及 NAS 版本"]}
+  }
+ }
+}
 struct QuickToken:View{
  @EnvironmentObject var v:Vault
  let copy:(String)->Void
+ let open:(String)->Void
  @State private var seed=""
  @State private var title=""
  @State private var checked=""
@@ -787,7 +818,7 @@ struct QuickToken:View{
  func verify(){
   focus=false
   let key=seed.trimmingCharacters(in:.whitespacesAndNewlines)
-  if key.count<8 || CodeView.code(key,Date())==nil{error="请输入 Base32 密钥或 otpauth:// 链接";checked="";return}
+  if (CodeView.config(key)?.bytes.count ?? 0)<5{error="请输入 Base32 密钥或 otpauth:// 链接";checked="";return}
   checked=key;error=""
  }
  var body:some View{
@@ -804,7 +835,9 @@ struct QuickToken:View{
      Button("清空"){seed="";title="";checked=""}.frame(minWidth:68,minHeight:48)
      Button{
       let key=checked
-      if v.entries.contains(where:{!$0.deleted && $0.str("totp")==key}){error="此密钥已保存";return}
+      if let existing=v.entries.first(where:{!$0.deleted && CodeView.config($0.str("totp"))==CodeView.config(key)}){
+       v.message="此口令已保存，已打开已有记录";open(existing.identity);return
+      }
       var row=fresh();row["platform"]=title.trimmingCharacters(in:.whitespacesAndNewlines);row["totp"]=key;row["changed"]=stamp()
       v.write(row,v.snapshot?.tag ?? ""){seed="";checked="";title="";v.message="动态口令已保存"}
      }label:{Label("新增并保存",systemImage:"plus").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.borderedProminent).disabled(title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !v.online || v.busy)
@@ -831,7 +864,11 @@ struct MailPanel:View{
  @State private var configured=true
  @State private var removing=""
  @State private var deleting=""
- @State private var allMail=true
+ var allMail:Bool{address.isEmpty}
+ @State private var revision=""
+ @State private var next=""
+ @State private var loadingMore=false
+ @State private var lastSuccess=""
  @State private var status=""
  @State private var retry=0
  @State private var detail=""
@@ -842,7 +879,8 @@ struct MailPanel:View{
   q.queryItems=[URLQueryItem(name:"e",value:query)]
   if let id=id{q.queryItems?.append(URLQueryItem(name:"id",value:id))}
   let encoded=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
-  let path=allMail ? "/api/inbox"+(id.map{"/detail?id="+$0} ?? "") : "/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded
+  let token=loadingMore ? "&before="+next : "&since="+revision
+  let path=allMail ? "/api/inbox"+(id.map{"/detail?id="+$0} ?? "?limit=30"+token) : "/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded
   let (data,_)=try await v.send(path)
   try Task.checkCancellation()
   guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool != false else{throw Issue("邮件服务不可用")}
@@ -855,19 +893,38 @@ struct MailPanel:View{
   messages=[];detail="";status="正在查询…";retry+=1
  }
  func poll()async{
-  allMail=address.isEmpty
-  do{
-   while !Task.isCancelled{
+  var wait=5
+  while !Task.isCancelled{
+   let more=loadingMore
+   do{
     let obj=try await fetch()
     guard let rows=(obj["items"] ?? obj["mails"]) as? [Row] else{throw Issue("邮件列表格式异常")}
-    if allMail{configured=obj["configured"] as? Bool ?? false}
-    messages=rows
-    if allMail && !configured{status="等待接入域名收件服务";return}
-    if obj["offline"] as? Bool == true{status="同步中断，显示已保存邮件"}else{status=(rows.isEmpty ? "暂无邮件":"共 \(rows.count) 封")+" · 每 5 秒刷新"}
-    try await Task.sleep(nanoseconds:5_000_000_000)
+    if allMail{
+     configured=obj["configured"] as? Bool ?? false
+     if more || obj["delta"] as? Bool == true{
+      let deleted=Set(obj["removed"] as? [Int64] ?? [])
+      var ids=Set<Int64>()
+      messages=(rows+messages).filter{ r in
+       guard let n=(r["id"] as? NSNumber)?.int64Value else{return false}
+       return !deleted.contains(n) && ids.insert(n).inserted
+      }.sorted{(($0["id"] as? NSNumber)?.int64Value ?? 0) > (($1["id"] as? NSNumber)?.int64Value ?? 0)}
+     }else{messages=rows}
+     if !more{revision=obj.str("revision")}
+     if more || obj["delta"] as? Bool != true{next=obj.str("next")}
+     loadingMore=false
+    }else{messages=rows}
+    let offline=obj["offline"] as? Bool == true
+    if !offline{lastSuccess=Date().formatted(date:.omitted,time:.standard)}
+    let total=(obj["total"] as? Int) ?? messages.count
+    status = !configured ? "等待接入域名收件服务" : (offline ? "NAS 收件中断 · 自动重试" : "共 \(total) 封 · 已更新 "+lastSuccess)
+    wait=5
+   }catch{
+    if Task.isCancelled{return}
+    status="连接中断 · \(wait) 秒后重试"+(lastSuccess.isEmpty ? "":" · 上次 "+lastSuccess)
    }
-
-  }catch{if !Task.isCancelled{status=error.localizedDescription}}
+   do{try await Task.sleep(nanoseconds:UInt64(wait)*1_000_000_000)}catch{return}
+   if status.hasPrefix("连接中断"){wait=min(wait*2,60)}
+  }
  }
  @ViewBuilder func message(_ row:Row)->some View{
   let code=(row["code"] as? NSNumber)?.stringValue ?? row.str("code")
@@ -882,12 +939,12 @@ struct MailPanel:View{
    }else{Text("未识别到验证码").foregroundStyle(.secondary)}
    if v.shown{
     if allMail{Text("收件人  "+row.str("to")).font(.subheadline).foregroundStyle(.secondary)}
-    Text(row.str("subject")).font(.headline)
-    Text(row.str("from").isEmpty ? row.str("sender"):row.str("from")).font(.subheadline)
+    Text(row.str("subject")).font(.headline).lineLimit(2).truncationMode(.tail)
+    Text(row.str("from").isEmpty ? row.str("sender"):row.str("from")).font(.subheadline).lineLimit(1).foregroundStyle(.secondary)
     Text(row.str("date").isEmpty ? row.str("time"):row.str("date")).font(.caption).foregroundStyle(.secondary)
     if !id.isEmpty{
-     Button(detail==id ? "收起":"查看详情"){bodyText="读取中…";detail=detail==id ? "":id}.buttonStyle(.borderless)
-     if allMail{Button("删除邮件",role:.destructive){removing=id}.frame(minHeight:44)}
+     HStack{Button(detail==id ? "收起":"查看详情"){bodyText="读取中…";detail=detail==id ? "":id}.buttonStyle(.borderless)
+     Spacer();if allMail{Button("删除邮件",role:.destructive){removing=id}.frame(minHeight:44)}}
      if detail==id{Text(bodyText).font(.callout)}
     }
    }
@@ -924,7 +981,7 @@ struct MailPanel:View{
     HStack{
      VStack(alignment:.leading,spacing:7){Label("全部收件地址",systemImage:"tray.full.fill").font(.headline);Text(status.isEmpty ? "正在同步…":status).font(.footnote).foregroundStyle(.secondary)}
      Spacer()
-     Button{retry+=1}label:{Label("刷新",systemImage:"arrow.clockwise").frame(minWidth:76,minHeight:40)}.buttonStyle(.bordered)
+     Button{loadingMore=false;retry+=1}label:{Label("刷新",systemImage:"arrow.clockwise").frame(minWidth:76,minHeight:40)}.buttonStyle(.bordered)
     }.padding(16).panel()
    }else{compose}
    Text("收件箱").font(.headline).padding(.leading,5)
@@ -935,12 +992,15 @@ struct MailPanel:View{
      Text(configured ? "收到新邮件后会显示在这里":"请在 NAS 配置域名收件服务").font(.subheadline).foregroundStyle(.secondary)
     }.frame(maxWidth:.infinity).padding(.vertical,44).panel()
    }
-   ForEach(messages.indices,id:\.self){i in message(messages[i]).frame(maxWidth:.infinity,alignment:.leading).padding(16).panel()}
-  }.confirmationDialog("从 NAS 删除此邮件？",isPresented:Binding(get:{!removing.isEmpty},set:{if !$0{removing=""}}),titleVisibility:.visible){
-   Button("删除邮件",role:.destructive){deleting=removing}
+   LazyVStack(spacing:12){
+    ForEach(messages.indices,id:\.self){i in message(messages[i]).frame(maxWidth:.infinity,alignment:.leading).padding(16).panel()}
+   }
+   if allMail && !next.isEmpty{Button(loadingMore ? "加载中…":"加载更多"){loadingMore=true;retry+=1}.disabled(loadingMore).frame(minHeight:44)}
+  }.confirmationDialog("从 NAS 删除此邮件？",isPresented:Binding(get:{!removing.isEmpty},set:{if !$0{removing=""}}),titleVisibility:.visible,presenting:removing.isEmpty ? nil:removing){ id in
+   Button("删除邮件",role:.destructive){deleting=id}
   }.task(id:deleting){
    if !deleting.isEmpty{
-    do{_=try await v.send("/api/inbox/delete?id="+deleting,body:Data());detail="";retry+=1}
+    do{_=try await v.send("/api/inbox/delete?id="+deleting,body:Data());detail="";loadingMore=false;retry+=1}
     catch{status="删除失败，请重试"}
     deleting=""
    }
