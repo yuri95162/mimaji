@@ -49,6 +49,10 @@ s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synth
   val testPassword=password(24)
   check(testPassword.length==24 && testPassword.any{it.isDigit()} && testPassword.any{!it.isLetterOrDigit()} && testPassword.any{it.isUpperCase()} && testPassword.any{it.isLowerCase()})
   check(otp("otpauth://totp/test?secret=JBSWY3DPEHPK3PXP&digits=7",0).isEmpty())
+  check(tokenConfig("jbsw y3dp-ehpk3pxp")==tokenConfig("otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP"))
+  check(tokenConfig("JBSWY3DPEHPK3PXP")!=tokenConfig("otpauth://totp/demo?period=60&secret=JBSWY3DPEHPK3PXP"))
+  check(tokenConfig("JBSWY3DPE")==null)
+  check(site("192.0.2.10:8080")?.scheme=="http")
   check(site("example.com")?.scheme=="https")
   check(site("https://user:pass@example.com")==null)
   check(destination(JSONObject().put("platform","192.0.2.9：18787"))?.port==18787)
@@ -124,8 +128,10 @@ hit("返回")
 assert "安全检查" in dump()
 hit("返回")
 assert "自动锁定" in dump()
-if "回收站  ·  0" not in open("page.xml").read():
- subprocess.run(["adb","shell","input","swipe","510","1540","510","810","400"])
+width,height=map(int,re.findall(r"(\d+)x(\d+)",subprocess.check_output(["adb","shell","wm","size"],text=True))[-1])
+for _ in range(3):
+ if 'text="回收站  ·  0"' in open("page.xml").read():break
+ subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*2//3),str(width//2),str(height//3),"450"],check=True)
  dump()
 hit("回收站  ·  0")
 assert "回收站为空" in dump()
