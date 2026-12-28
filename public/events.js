@@ -93,6 +93,7 @@ function edit(d = empty(), isNew = false) {
       (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除此条原始说明与关联信息</label>' : ''),
     action('close', '取消', 'secondary') + action('ok', '保存'),
     async () => {
+      const base = savedRecord(d,isNew);
       let r = { ...d, changed: now() };
       for (let k of [
         'platform',
@@ -113,22 +114,22 @@ function edit(d = empty(), isNew = false) {
           : groupChoice.startsWith('group:')
             ? groupChoice.slice(6)
             : '';
-      if(r.group!==d.group)checkGroupName(r.group);
+      if(r.group!==base.group)checkGroupName(r.group);
       if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
       r.icon = val('brandId');
       r.note = val('note');
       r.pass = val('pass');
       r.refs=linkedValues().filter(x=>x.value);
       r.legacyRaw=val('rawNote');
-      r.linkCleared=!r.link && !!(d.link||d.linkCleared||$('#link').dataset.edited);
+      r.linkCleared=!r.link && !!(base.link||base.linkCleared||$('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
       need(r.platform||r.name, '请填写平台或名称');
-      if (r.link && r.link !== d.link) {
+      if (r.link && r.link !== base.link) {
         const url = websiteUrl(r.link);
         need(url, '请输入网址或 IP:端口，地址中不能包含账号密码');
         r.link = url;
       }
-      if (r.totp && (isNew || r.totp !== d.totp)) {
+      if (r.totp && (isNew || r.totp !== base.totp)) {
         need(!existingToken(r.totp,r.uid),'此口令已保存，请在验证码页查看');
       }
       r.fields = $$('#customs .custom')
@@ -144,15 +145,11 @@ function edit(d = empty(), isNew = false) {
       );
       const address = val('mailBoxInput').trim();
       need(!r.fields.some(f=>f.name==='取码邮箱'), '请使用上方的取码邮箱栏');
-      if (address) r.fields.push({...d.fields.find(f=>f.name==='取码邮箱'),name:'取码邮箱',value:address,secret:false});
-      if (d.pass && d.pass !== r.pass)
-        r.history = [{ name: date(now()) + ' 替换', value: d.pass, secret: true }, ...d.history].slice(
-          0,
-          d.history.length>5 ? d.history.length+1 : 5,
-        );
+      if (address) r.fields.push({...base.fields.find(f=>f.name==='取码邮箱'),name:'取码邮箱',value:address,secret:false});
+      rememberPassword(base,r);
       if (
         r.user &&
-        (isNew || r.user !== d.user || r.platform !== d.platform) &&
+        (isNew || r.user !== base.user || r.platform !== base.platform) &&
         db.rows.some(
           (x) => !x.trash && x.uid !== r.uid && x.platform === r.platform && x.user === r.user,
         ) &&
@@ -214,10 +211,32 @@ function edit(d = empty(), isNew = false) {
         .classList.toggle('obscured', e.target.checked);
   };
 }
+let clipTimer, clipGeneration=0;
+async function expireOwnedClip(value) {
+  const generation=++clipGeneration;
+  clearTimeout(clipTimer);
+  try {
+    const digest=async v=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+    const expected=await digest(value);
+    value=null;
+    if(generation!==clipGeneration)return;
+    clipTimer=setTimeout(async()=>{
+      try{
+        if(!document.hasFocus() || (await navigator.permissions.query({name:'clipboard-read'})).state!=='granted')return;
+        const items=await navigator.clipboard.read();
+        if(items.length!==1||items[0].types.length!==1||items[0].types[0]!=='text/plain')return;
+        const actual=await digest(await (await items[0].getType('text/plain')).text());
+        if(generation===clipGeneration && document.hasFocus() && expected.every((v,i)=>actual[i]===v))
+          await navigator.clipboard.writeText('');
+      }catch{}
+    },45000);
+  }catch{}
+}
 async function copy(text, token = epoch, record = null, what = '') {
   if (token !== epoch || !db) return;
   try {
     await navigator.clipboard.writeText(text);
+    expireOwnedClip(text);
     if (token === epoch) {
 
       if (record) recent.set(record.uid, now());
@@ -779,3 +798,16 @@ setInterval(() => {
   if (!document.hidden) refresh();
 }, 12000);
 boot();
+
+function savedRecord(d,isNew){
+      const base = isNew ? empty() : db.rows.find(x => x.uid === d.uid);
+      need(base, '原记录已不存在，请重新打开');
+      return base;
+}
+function rememberPassword(base,r){
+      if (base.pass && base.pass !== r.pass)
+        r.history = [{ name: date(now()) + ' 替换', value: base.pass, secret: true }, ...base.history].slice(
+          0,
+          base.history.length>5 ? base.history.length+1 : 5,
+        );
+}

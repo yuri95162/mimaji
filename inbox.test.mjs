@@ -47,3 +47,12 @@ assert.deepEqual(await scan(2),[503,501])
 db[1]=msg(502)
 assert.deepEqual(await scan(2),[503,502,501])
 console.log('PASS isolated bad row and replay after correction')
+
+import {requireMailAccess} from './inbox.mjs'
+for(const path of ['/api/code','/api/mail']){
+ const req=token=>new Request('https://example.org'+path,{headers:{Authorization:token}})
+ assert.equal((await requireMailAccess(req(''),env)).status,403)
+ assert.equal((await requireMailAccess(req('Bearer '+'0'.repeat(64)),env)).status,403)
+ assert.equal(await requireMailAccess(req('Bearer '+auth),env),null)
+}
+console.log('PASS interactive mail guard')

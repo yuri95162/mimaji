@@ -285,7 +285,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.9</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.0</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -340,6 +340,7 @@ function importFile() {
       const diffs = obj.rows.filter(
         (r) => ids.has(r.uid) && JSON.stringify(byID.get(r.uid)) !== JSON.stringify(r),
       );
+      resolveImportGroups([...list,...diffs]);
       modal(
         '确认导入',
         info(

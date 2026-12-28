@@ -126,6 +126,8 @@ type fakeTransport func(*http.Request) (*http.Response, error)
 
 func (f fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestMailCode(t *testing.T) {
+	defer func() { interactiveToken = "" }()
+	secret := fmt.Sprintf("%064x", 1)
 	c := testSession(t)
 	t.Setenv("MIMAJI_MAIL_DOMAIN", "example.org")
 	old := mailClient.Transport
@@ -134,7 +136,7 @@ func TestMailCode(t *testing.T) {
 	calls := 0
 	mailClient.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		if r.URL.Host != "mail.example.org" || r.URL.Scheme != "https" || r.Header.Get("Cookie") != "" || (r.URL.Query().Get("e") != "a+b@sub.example.org" && r.URL.Query().Get("e") != "test@example.org") {
+		if r.Header.Get("Authorization") != "Bearer "+secret || r.URL.Host != "mail.example.org" || r.URL.Scheme != "https" || r.Header.Get("Cookie") != "" || (r.URL.Query().Get("e") != "a+b@sub.example.org" && r.URL.Query().Get("e") != "test@example.org") {
 			t.Fatal("bad upstream")
 		}
 		if r.URL.Path == "/api/mail" && r.URL.Query().Get("id") != "a&b" {
@@ -162,6 +164,8 @@ func TestMailCode(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("unexpected upstream")
 	}
+	check("GET", q, true, 503)
+	interactiveToken = secret
 	check("GET", q, true, 200)
 	check("GET", "?e=test", true, 200)
 	check("GET", "/detail"+q+"&id=a%26b", true, 200)
@@ -489,4 +493,23 @@ func TestMailGrant(t *testing.T) {
 	if requestVault(c, "GET", nil, "").Code != 204 {
 		t.Fatal("mail grant must not affect vault")
 	}
+}
+
+func TestLoginIsolation(t *testing.T) {
+	testSession(t)
+	check := func(ip, value string, want int) {
+		r := httptest.NewRequest("POST", "/api/connect", bytes.NewBufferString(value))
+		r.RemoteAddr = ip + ":3456"
+		r.Header.Set("X-Mimaji", "1")
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != want {
+			t.Fatalf("login status %d expected %d", w.Code, want)
+		}
+	}
+	for i := 0; i < 10; i++ {
+		check("192.0.2.1", "wrong", 401)
+	}
+	check("192.0.2.1", code, 429)
+	check("192.0.2.2", code, 204)
 }

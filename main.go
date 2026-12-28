@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -48,7 +49,14 @@ var files embed.FS
 var dir, code string
 var mu sync.Mutex
 var sessions = map[string]time.Time{}
-var failures []time.Time
+
+type loginFailure struct {
+	peer netip.Addr
+	at   time.Time
+}
+
+var failures []loginFailure
+var interactiveToken string
 
 const limit = 16 << 20
 
@@ -196,16 +204,25 @@ func api(w http.ResponseWriter, r *http.Request) {
 		sid = c.Value
 	}
 	if r.URL.Path == "/api/connect" && r.Method == "POST" {
-		for len(failures) > 0 && now.Sub(failures[0]) > time.Minute {
+		for len(failures) > 0 && now.Sub(failures[0].at) > time.Minute {
 			failures = failures[1:]
 		}
-		if len(failures) >= 10 {
+		// Never trust caller-supplied forwarding headers.
+		addr, _ := netip.ParseAddrPort(r.RemoteAddr)
+		peer := addr.Addr().Unmap()
+		count := 0
+		for _, entry := range failures {
+			if entry.peer == peer {
+				count++
+			}
+		}
+		if count >= 10 || len(failures) >= 100 {
 			fail(429)
 			return
 		}
 		data, err := login, loginErr
 		if err != nil || subtle.ConstantTimeCompare(data, []byte(code)) != 1 {
-			failures = append(failures, now)
+			failures = append(failures, loginFailure{peer, now})
 			fail(401)
 			return
 		}
@@ -341,7 +358,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.9", s.Addr)
+	log.Println("Mimaji 1.2.0", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -391,6 +408,11 @@ func serveMailCode(w http.ResponseWriter, r *http.Request) {
 		fail(400)
 		return
 	}
+	if len(interactiveToken) != 64 {
+		fail(503)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+interactiveToken)
 	resp, err := mailClient.Do(req)
 	if err != nil {
 		fail(502)
@@ -778,6 +800,9 @@ func inboxCredential() (string, error) {
 func startInbox() {
 	root := strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))
 	token, err := inboxCredential()
+	if err == nil && regexp.MustCompile("^[a-f0-9]{64}$").MatchString(token) {
+		interactiveToken = token
+	}
 	if err != nil {
 		log.Print("Inbox pairing unavailable")
 		return

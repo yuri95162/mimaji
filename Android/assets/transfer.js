@@ -93,6 +93,7 @@ function importCSV() {
       });
       need(!bad.length, '以下行列数不一致，请修正后重试。行号 ' + bad.slice(0, 12).join('、'));
       need(!invalid.length, '以下行的 TOTP 无效，请修正后重试。行号 ' + invalid.slice(0, 12).join('、'));
+      resolveImportGroups(list);
       modal(
         '确认导入',
         info(
@@ -272,5 +273,19 @@ async function resumeEditor(held, k, version) {
       draftBox = null;
       toast('主密码已变更或暂存失败，无法恢复草稿');
     }
+  }
+}
+
+function resolveImportGroups(rows) {
+  const choices=new Map();
+  for(const r of rows){
+    const group=(r.group||'').trim();
+    if(!['全部','收藏','回收站'].includes(group))continue;
+    if(!choices.has(group)){
+      const next=prompt('导入分组「'+group+'」与系统分类重名。请输入新名称，取消将停止导入。','导入 · '+group)?.trim();
+      need(next && !['全部','收藏','回收站'].includes(next),'导入已取消，请使用非系统分组名');
+      choices.set(group,next);
+    }
+    r.group=choices.get(group);
   }
 }

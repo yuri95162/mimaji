@@ -69,6 +69,7 @@ function edit(d = empty(), isNew = false) {
       (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除此条原始说明与关联信息</label>' : ''),
     action('close', '取消', 'secondary') + action('ok', '保存'),
     async () => {
+      const base = savedRecord(d,isNew);
       let r = { ...d, changed: now() };
       for (let k of [
         'platform',
@@ -95,12 +96,12 @@ function edit(d = empty(), isNew = false) {
       r.pass = val('pass');
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
       need(r.platform, '请填写名称');
-      if (r.link && r.link !== d.link) {
+      if (r.link && r.link !== base.link) {
         const url = websiteUrl(r.link);
         need(url, '请输入网址或 IP:端口，地址中不能包含账号密码');
         r.link = url;
       }
-      if (r.totp && r.totp !== d.totp)
+      if (r.totp && r.totp !== base.totp)
         try {
           otpConfig(r.totp);
         } catch {
@@ -117,14 +118,10 @@ function edit(d = empty(), isNew = false) {
         r.fields.every((f) => f.name && f.value),
         '请补全自定义字段或移除空项',
       );
-      if (d.pass && d.pass !== r.pass)
-        r.history = [{ name: date(now()) + ' 替换', value: d.pass, secret: true }, ...d.history].slice(
-          0,
-          5,
-        );
+      rememberPassword(base,r);
       if (
         r.user &&
-        (isNew || r.user !== d.user || r.platform !== d.platform) &&
+        (isNew || r.user !== base.user || r.platform !== base.platform) &&
         db.rows.some(
           (x) => !x.trash && x.uid !== r.uid && x.platform === r.platform && x.user === r.user,
         ) &&
@@ -170,6 +167,27 @@ function edit(d = empty(), isNew = false) {
         ?.querySelector('textarea')
         .classList.toggle('obscured', e.target.checked);
   };
+}
+let clipTimer, clipGeneration=0;
+async function expireOwnedClip(value) {
+  const generation=++clipGeneration;
+  clearTimeout(clipTimer);
+  try {
+    const digest=async v=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+    const expected=await digest(value);
+    value=null;
+    if(generation!==clipGeneration)return;
+    clipTimer=setTimeout(async()=>{
+      try{
+        if(!document.hasFocus() || (await navigator.permissions.query({name:'clipboard-read'})).state!=='granted')return;
+        const items=await navigator.clipboard.read();
+        if(items.length!==1||items[0].types.length!==1||items[0].types[0]!=='text/plain')return;
+        const actual=await digest(await (await items[0].getType('text/plain')).text());
+        if(generation===clipGeneration && document.hasFocus() && expected.every((v,i)=>actual[i]===v))
+          await navigator.clipboard.writeText('');
+      }catch{}
+    },45000);
+  }catch{}
 }
 async function copy(text, token = epoch, record = null, what = '') {
   if (token !== epoch || !db) return;
@@ -653,3 +671,16 @@ setInterval(() => {
   if (!document.hidden) refresh();
 }, 12000);
 boot();
+
+function savedRecord(d,isNew){
+      const base = isNew ? empty() : db.rows.find(x => x.uid === d.uid);
+      need(base, '原记录已不存在，请重新打开');
+      return base;
+}
+function rememberPassword(base,r){
+      if (base.pass && base.pass !== r.pass)
+        r.history = [{ name: date(now()) + ' 替换', value: base.pass, secret: true }, ...base.history].slice(
+          0,
+          5,
+        );
+}

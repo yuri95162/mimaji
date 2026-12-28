@@ -70,3 +70,14 @@ export async function mimajiInbox(request, env) {
     return Response.json({ok:true,items},{headers});
   }catch{return fail(502)}
 }
+
+// Run this guard before every interactive mail handler, including aliases.
+export async function requireMailAccess(request,env) {
+  const fail=status=>Response.json({ok:false},{status,headers:{'Cache-Control':'no-store'}});
+  if(request.method!=='GET')return fail(405);
+  const token=request.headers.get('Authorization')||'';
+  if(!/^Bearer [a-f0-9]{64}$/.test(token)||!env.MIMAJI_KEY_HASH)return fail(403);
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token.slice(7)));
+  const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+  return hex===env.MIMAJI_KEY_HASH ? null : fail(403);
+}

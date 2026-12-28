@@ -319,6 +319,7 @@ function importFile() {
       const diffs = obj.rows.filter(
         (r) => ids.has(r.uid) && JSON.stringify(byID.get(r.uid)) !== JSON.stringify(r),
       );
+      resolveImportGroups([...list,...diffs]);
       modal(
         '确认导入',
         info(
