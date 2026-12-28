@@ -358,7 +358,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.0", s.Addr)
+	log.Println("Mimaji 1.2.1", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -658,7 +658,7 @@ func (s *inboxState) list(q url.Values) map[string]any {
 			next = strconv.FormatInt(s.ids[end-1], 10)
 		}
 	}
-	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(s.ids), "lastSuccess": s.lastSuccess}
+	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "lookupReady": len(interactiveToken) == 64 && domainPattern.MatchString(strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))), "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(s.ids), "lastSuccess": s.lastSuccess}
 }
 func validLetter(m letter, root string) bool {
 	local, domain, ok := strings.Cut(strings.ToLower(m.To), "@")

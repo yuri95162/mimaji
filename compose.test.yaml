@@ -1,18 +1,18 @@
 services:
   mimaji:
-    image: mimaji-test:1.2.0
+    image: mimaji-test:1.2.1
     platform: linux/amd64
     pull_policy: never
-    container_name: mimaji-review-120
+    container_name: mimaji-review-121
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
     ports:
-      - "127.0.0.1:17892:8080"
+      - "127.0.0.1:17893:8080"
     volumes:
-      - mimaji_review_120:/data
+      - mimaji_review_121:/data
 volumes:
-  mimaji_review_120:
-    name: mimaji_review_120
+  mimaji_review_121:
+    name: mimaji_review_121

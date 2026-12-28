@@ -61,3 +61,6 @@
 !/iOS/AutoFill.entitlements
 !/iOS/simulator.sh
 !/review.test.mjs
+!/inbox.worker.mjs
+!/compose.mail.test.yaml
+!/wrangler.test.toml

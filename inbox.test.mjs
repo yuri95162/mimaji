@@ -56,3 +56,37 @@ for(const path of ['/api/code','/api/mail']){
  assert.equal(await requireMailAccess(req('Bearer '+auth),env),null)
 }
 console.log('PASS interactive mail guard')
+
+import worker from './inbox.worker.mjs'
+const testEnv={...env,CM_PUBLIC_TOKEN:'fixture',MAIL_RATE:{limit:async()=>({success:true})}}
+let queries=0
+globalThis.fetch=async(url,options)=>{
+ ++queries
+ assert.equal(options.headers.Authorization,'fixture')
+ assert.equal(options.redirect,'manual')
+ const whole=JSON.parse(options.body).toEmail.startsWith('%')
+ const fixture={emailId:123,toEmail:'first@example.org',subject:'验证码 123456',text:'body'}
+ return Response.json({code:200,data:whole?[fixture]:[fixture,{...fixture,emailId:124,toEmail:'second@example.org'}]})
+}
+async function route(path,status,token=auth,config=testEnv){
+ const res=await worker.fetch(new Request('https://mail.example.org/api/'+path,{headers:{Authorization:'Bearer '+token}}),config)
+ assert.equal(res.status,status,path)
+ assert.match(res.headers.get('Cache-Control'),/no-store/)
+ return res.json()
+}
+for(const path of ['code?e=first@example.org','mail?e=first@example.org&id=123','mimaji-inbox']){
+ await route(path,403,'bad')
+ await route(path,403,auth,{...testEnv,MIMAJI_KEY_HASH:''})
+ await route(path,429,auth,{...testEnv,MAIL_RATE:{limit:async()=>({success:false})}})
+}
+await route('list',404)
+await route('code?e=first@other.example.org',403)
+assert.equal(queries,0)
+const only=await route('code?e=first@example.org',200)
+assert.equal(only.items.length,1)
+assert.equal(only.items[0].code,'123456')
+assert.equal(only.items[0].text,undefined)
+await route('mail?e=first@example.org&id=124',404)
+assert.equal((await route('mail?e=first@example.org&id=123',200)).item.text,'body')
+assert.equal((await route('mimaji-inbox',200)).items[0].code,'123456')
+console.log('PASS dedicated Worker routes, pairing, rate limits, recipient isolation')

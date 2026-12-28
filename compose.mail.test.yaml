@@ -1,0 +1,9 @@
+services:
+  mimaji:
+    environment:
+      MIMAJI_INBOX_PAIR: "1"
+      MIMAJI_MAIL_DOMAIN: "${MIMAJI_MAIL_DOMAIN:?Set a dedicated test domain}"
+    volumes:
+      - mimaji_pair_121:/run/mimaji-private
+volumes:
+  mimaji_pair_121:

@@ -1,20 +1,16 @@
 // Cloud-Mail adapter. Call from the existing mail Worker ahead of its interactive routes.
 // The NAS stores a random service credential. Only its SHA-256 digest is needed here.
-export async function mimajiInbox(request, env) {
+export async function mimajiInbox(request, env, helpers={}) {
   const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
   const fail=status=>Response.json({ok:false},{headers,status});
-  if(request.method!=='GET')return fail(405);
-  const value=request.headers.get('Authorization')||'';
-  if(!/^Bearer [a-f0-9]{64}$/.test(value)||!env.MIMAJI_KEY_HASH)return fail(403);
-  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value.slice(7)));
-  const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
-  if(hex!==env.MIMAJI_KEY_HASH)return fail(403);
+  const denied=await requireMailAccess(request,env);
+  if(denied)return denied;
   const url=new URL(request.url);
   const after=Number(url.searchParams.get('after')||0);
   const domain=String(env.MIMAJI_DOMAIN||'').toLowerCase();
   if(!Number.isSafeInteger(after)||after<0)return fail(400);
   if(!/^[a-z0-9.-]+$/.test(domain)||!String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(s=>s.trim()).includes(domain))return fail(403);
-  if(!await checkRate(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429);
+  if(!await (helpers.checkRate||checkRate)(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429);
   const valid=m=>{
     const parts=String(m?.toEmail||'').toLowerCase().split('@');
     return Number.isSafeInteger(Number(m?.emailId))&&Number(m.emailId)>0&&parts.length===2&&!!parts[0]&&parts[1]===domain;
@@ -35,8 +31,8 @@ export async function mimajiInbox(request, env) {
     const clip=(v,n)=>String(v??'').slice(0,n);
     const render=rows=>rows.map(m=>({
       id:Number(m.emailId),to:String(m.toEmail),from:clip([m.sendEmail,m.sendName].filter(Boolean).join(' · '),512),
-      subject:clip(m.subject,1024),date:clip(m.createTime,64),code:clip(extractCode(m),64),
-      text:clip(m.text||stripTags(m.content||''),48000)
+      subject:clip(m.subject,1024),date:clip(m.createTime,64),code:clip((helpers.extractCode||extractCode)(m),64),
+      text:clip(m.text||(helpers.stripTags||stripTags)(m.content||''),48000)
     }));
     // New NAS builds recheck the newest page plus a rotating historical
     // window. Page order can shift, so compare the whole ID set, never max ID.

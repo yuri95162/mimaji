@@ -249,7 +249,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.0</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.1</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -593,6 +593,12 @@ function queryMail(address="") {
       if(!Array.isArray(items))throw Error('邮件列表格式异常');
       delay=5000;
       if(!address&&!data.configured){
+        if(data.lookupReady===false){
+          hint('尚未配置邮件服务。请先在 NAS 上设置收件域名和 Worker 配对凭据。');
+          result.replaceChildren();
+          more.hidden=true;
+          return;
+        }
         hint('全域收件尚未接通，仍可临时查收单个邮箱。');
         result.innerHTML='<div class="mailCompose">'+input('singleAddress','临时查收','','邮箱前缀或完整地址',isHidden()?'password':'text')+action('singleLookup','查询','primary wide')+'</div>';
         more.hidden=true;

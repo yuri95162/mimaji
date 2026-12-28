@@ -285,7 +285,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.0</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.1</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',

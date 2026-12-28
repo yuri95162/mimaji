@@ -1,0 +1,51 @@
+// Dedicated Worker. No fallback to public mail handlers.
+import {requireMailAccess,mimajiInbox} from './inbox.mjs'
+const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}
+const fail=status=>Response.json({ok:false},{headers,status})
+const clip=(v,n)=>String(v??'').slice(0,n)
+const stripTags=v=>clip(v,96000).replace(/<[^>]{0,2000}>/g,' ')
+function extractCode(m){
+  const value=[m.subject,m.text||stripTags(m.content)].join(' ')
+  return value.match(/(?:验证码|动态码|校验码|verification code|one.time password|security code|OTP)[^\d]{0,30}(\d{4,8})(?!\d)/i)?.[1]||''
+}
+async function checkRate(env,ip){
+  return (await env.MAIL_RATE.limit({key:ip})).success
+}
+export default {
+ async fetch(request,env){
+  try{
+   const url=new URL(request.url),path=url.pathname
+   if(!['/api/mimaji-inbox','/api/code','/api/mail'].includes(path))return fail(404)
+   const denied=await requireMailAccess(request,env)
+   if(denied)return denied
+   if(!env.CM_PUBLIC_TOKEN||!env.MAIL_RATE||!env.CM_API_BASE)return fail(503)
+   const base=new URL(env.CM_API_BASE)
+   if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash)return fail(503)
+   if(path==='/api/mimaji-inbox')return await mimajiInbox(request,env,{checkRate,extractCode,stripTags})
+   const root=String(env.MIMAJI_DOMAIN||'').trim().toLowerCase()
+   const allow=String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(d=>d.trim())
+   const e=(url.searchParams.get('e')||'').trim().toLowerCase()
+   const domain=e.split('@')[1]
+   if(!root||!allow.includes(root)||!allow.includes(domain))return fail(403)
+   if(!/^[a-z0-9_+.'-]{1,64}@[a-z0-9.-]+$/.test(e)||e.length>254||
+      (domain!==root&&!domain.endsWith('.'+root))||url.searchParams.getAll('e').length!==1)return fail(400)
+   const detail=path==='/api/mail',id=url.searchParams.get('id')
+   if(detail&&(!/^[1-9]\d{0,15}$/.test(id)||url.searchParams.getAll('id').length!==1))return fail(400)
+   if(!await checkRate(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429)
+   const response=await fetch(env.CM_API_BASE+'/public/emailList',{
+    method:'POST',redirect:'manual',headers:{'content-type':'application/json',Authorization:env.CM_PUBLIC_TOKEN},
+    body:JSON.stringify({toEmail:e,size:50,num:1,includeBody:true,timeSort:'desc',isDel:0})})
+   if(!response.ok)return fail(502)
+   const body=await response.json()
+   if(body.code!==200||!Array.isArray(body.data))return fail(502)
+   const rows=body.data.filter(m=>String(m?.toEmail||'').toLowerCase()===e&&Number.isSafeInteger(Number(m.emailId))&&Number(m.emailId)>0).slice(0,50)
+   if(detail){
+    const m=rows.find(m=>String(m.emailId)===id)
+    if(!m)return fail(404)
+    return Response.json({ok:true,item:{id,text:clip(m.text||stripTags(m.content),48000)}},{headers})
+   }
+   const items=rows.map(m=>({id:String(m.emailId),to:e,from:clip(m.sendEmail,256),date:clip(m.createTime,64),subject:clip(m.subject,500),code:extractCode(m)}))
+   return Response.json({ok:true,items},{headers})
+  }catch{return fail(502)}
+ }
+}

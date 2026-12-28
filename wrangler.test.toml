@@ -1,0 +1,13 @@
+name = "mimaji-mail-review"
+main = "inbox.worker.mjs"
+compatibility_date = "2025-09-01"
+workers_dev = false
+preview_urls = false
+[vars]
+MIMAJI_DOMAIN = "example.org"
+ALLOW_DOMAINS = "example.org"
+CM_API_BASE = "https://cloud-mail.example.org"
+[[ratelimits]]
+name = "MAIL_RATE"
+namespace_id = "121"
+simple = { limit = 30, period = 60 }
