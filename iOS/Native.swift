@@ -528,7 +528,11 @@ struct NativeLibrary:View {
     Button{dav=true}label:{option("cloud",blue,"坚果云备份","加密副本")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
     Button{
-     if let box=v.snapshot?.box{export=VaultExport(box);exporting=true;v.message="请在位置中选择 iCloud 云盘"}
+     v.perform{
+      try await v.load()
+      guard v.open,let box=v.snapshot?.box else{return}
+      export=VaultExport(box);exporting=true;v.message="已核对 NAS，请选择 iCloud 云盘"
+     }
     }label:{option("icloud",blue,"备份至 iCloud 云盘","选择位置")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
     Button{bin=true}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
@@ -538,7 +542,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.3").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -770,6 +774,7 @@ struct RelatedEditor:View {
 struct Editor:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
+ @State private var discard=false
  @State var d:Draft
  var body:some View{
   NavigationStack{
@@ -804,8 +809,20 @@ struct Editor:View{
     RelatedEditor(d:$d)
     if !v.message.isEmpty{Text(v.message).foregroundColor(.red)}
     if !v.online{Button("重新连接"){v.perform{try await v.load()}}}
+    if v.online,let latest=v.snapshot?.tag,latest != d.tag{
+     Section("其他设备已更新。保留原记录并另存当前编辑。"){
+      Button("转为新副本"){
+       var copy=d.row
+       copy["uid"]=UUID().uuidString
+       copy["name"]=copy.str("name")+"（副本）"
+       d=Draft(row:copy,tag:latest)
+       v.checkpoint(copy,tag:latest)
+       v.message="正在编辑副本，请确认后保存"
+      }
+     }
+    }
    }.disabled(v.busy).scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
-    ToolbarItem(placement:.cancellationAction){Button("取消"){v.pending=nil;close()}.disabled(v.busy)}
+    ToolbarItem(placement:.cancellationAction){Button("取消"){if v.pending != nil{discard=true}else{close()}}.disabled(v.busy)}
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
      let group=row.str("group").trimmingCharacters(in:.whitespacesAndNewlines)
@@ -819,11 +836,16 @@ struct Editor:View{
       if v.entries.contains(where:{!$0.deleted && $0.identity != row.identity && CodeView.config($0.str("totp"))==config}){v.message="此口令已保存，请在验证码页查看";return}
      }
      if let old=v.entries.first(where:{$0.identity==row.identity})?.str("pass"),!old.isEmpty,old != row.str("pass"){
-      row["history"]=[["name":"历史密码","value":old,"secret":true] as Row]+(row["history"] as? [Row] ?? [])
+      let previous=row["history"] as? [Row] ?? []
+      let history=[["name":"历史密码","value":old,"secret":true] as Row]+previous
+      row["history"]=previous.count>5 ? history:Array(history.prefix(5))
      }
      v.write(row,d.tag){v.pending=nil;close()}
-    }.disabled(v.busy || !v.online || d.row.title=="未命名")}
+    }.disabled(v.busy || !v.online || d.tag != v.snapshot?.tag || d.row.title=="未命名")}
    }
+  }.confirmationDialog("放弃尚未保存的修改？",isPresented:$discard,titleVisibility:.visible){
+   Button("放弃修改",role:.destructive){v.pending=nil;close()}
+   Button("继续编辑",role:.cancel){}
   }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Date()})
  }
 }
@@ -1204,7 +1226,11 @@ struct CloudPanel:View {
      let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
      defer{session.invalidateAndCancel()}
      do{
-      guard let box=v.snapshot?.box else{throw Issue("无快照")}
+      status="正在核对 NAS 最新版本…"
+      let originalSalt=v.snapshot?.box.salt
+      try await v.load()
+      try Task.checkCancellation()
+      guard v.open,let box=v.snapshot?.box,box.salt==originalSalt else{throw Issue("请重新解锁并核对密码库")}
       let user=account.trimmingCharacters(in:.whitespacesAndNewlines)
       let password=secret.trimmingCharacters(in:.whitespacesAndNewlines)
       guard !user.isEmpty && !password.isEmpty else{throw Issue("请填写账号和第三方应用密码")}
@@ -1227,7 +1253,7 @@ struct CloudPanel:View {
       if ok{saved=remember}
       if !remember{secret=""}
       status=ok ? "已备份 "+name:"备份成功，本机凭据更新失败";v.event("坚果云备份成功")
-     }catch{status="坚果云连接失败 · "+error.localizedDescription}
+     }catch{status="备份未完成 · "+error.localizedDescription}
     }
   }
  }
