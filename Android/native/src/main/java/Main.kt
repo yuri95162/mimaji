@@ -185,7 +185,8 @@ open class Main:ComponentActivity(){
   editConflict=false;promptDraft=false;epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
  }
  override fun onStop(){super.onStop();lock()}
- override fun onUserInteraction(){super.onUserInteraction();last=System.currentTimeMillis()}
+ private fun expired()=db?.let{android.os.SystemClock.elapsedRealtime()-last>=it.optInt("timeout",5).coerceIn(1,30)*60000L}?:false
+ override fun onUserInteraction(){super.onUserInteraction();if(expired())lock();last=android.os.SystemClock.elapsedRealtime()}
  override fun onCreate(state:Bundle?){
   super.onCreate(state);enableEdgeToEdge();window.isNavigationBarContrastEnforced=false
   window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -218,9 +219,10 @@ open class Main:ComponentActivity(){
     }}
    }
   }
+  lifecycleScope.launch{while(isActive){delay(1000);if(expired())lock()}}
   lifecycleScope.launch{
-   while(isActive){delay(12000);val data=db?:continue
-    if(System.currentTimeMillis()-last>data.optInt("timeout",5).coerceIn(1,30)*60000L)lock()
+   while(isActive){delay(12000);if(db==null)continue
+    if(expired())lock()
     else if(!busy&&!needCode&&editing==null)runJob{sync()}
    }
   }
@@ -301,7 +303,7 @@ open class Main:ComponentActivity(){
    val k=raw?:SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pass.toCharArray(),dec(b.getString("salt")),600000,256)).encoded
    k to decrypt(b,k)
   }
-  key=k;db=data;revealed=!data.optBoolean("privacy");last=System.currentTimeMillis();if(!readOnly && !device.cache(b.toString()))message="本机离线副本未更新"
+  key=k;db=data;revealed=!data.optBoolean("privacy");last=android.os.SystemClock.elapsedRealtime();if(!readOnly && !device.cache(b.toString()))message="本机离线副本未更新"
   event("已解锁")
   promptDraft=pending?.first==tag
  }
@@ -513,7 +515,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.4",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.5",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -531,7 +533,7 @@ open class Main:ComponentActivity(){
    val matches=remember(data,domain){all.filter{r->
     val u=site(r.text("link"))
     domain.isNotBlank() && u!=null && u.host?.lowercase()==domain &&
-     u.port in listOf(-1,if(u.scheme=="https")443 else 80) &&
+     u.scheme=="https" && u.port in listOf(-1,443) &&
      r.optLong("trash")==0L && r.text("pass").isNotEmpty()
    }}
    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -1270,7 +1272,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.4",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.5",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

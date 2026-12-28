@@ -18,7 +18,7 @@ xcrun actool Resources.xcassets --compile "$app" --platform iphoneos --minimum-d
 test -s "$app/Assets.car"
 plutil -extract CFBundleIcons xml1 -o - "$app/Info.plist"
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 Vault.swift OTP.swift Native.swift Mimaji.swift -o "$app/Mimaji"
-zip -qr Mimaji-iOS-2.1.4-unsigned.ipa Payload
+zip -qr Mimaji-iOS-2.1.5-unsigned.ipa Payload
 
 # The standard IPA remains usable with signers without App Groups.
 ext="$app/PlugIns/Passwords.appex"
@@ -30,8 +30,8 @@ cat > "$ext/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>密码集</string>
 <key>CFBundleName</key><string>Passwords</string>
 <key>CFBundleExecutable</key><string>Passwords</string>
-<key>CFBundleVersion</key><string>20</string>
-<key>CFBundleShortVersionString</key><string>2.1.4</string>
+<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleShortVersionString</key><string>2.1.5</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>MinimumOSVersion</key><string>16.0</string>
 <key>NSExtension</key><dict>
@@ -42,6 +42,6 @@ PLIST
 sed '/^struct Snapshot:/,$d' Vault.swift > ProviderBox.swift
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -application-extension -O -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 ProviderBox.swift Provider.swift -Xlinker -e -Xlinker _NSExtensionMain -o "$ext/Passwords"
 plutil -lint "$ext/Info.plist"
-zip -qr Mimaji-iOS-2.1.4-AutoFill-unsigned.ipa Payload
+zip -qr Mimaji-iOS-2.1.5-AutoFill-unsigned.ipa Payload
 
-mv Mimaji-iOS-2.1.4-*.ipa "$src/"
+mv Mimaji-iOS-2.1.5-*.ipa "$src/"

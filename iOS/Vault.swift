@@ -84,7 +84,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  @Published var events=[String]()
  @Published var lastSync:Date?
  @Published var conflict=false
- var lastAction=Date()
+ var lastAction=ProcessInfo.processInfo.systemUptime
  var pending:(box:Box,tag:String)?
  func event(_ name:String){
   events.insert(Date().formatted(date:.omitted,time:.standard)+"   "+name,at:0)
@@ -240,7 +240,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   let k=try await Task.detached{try password.map{try box.derive($0)} ?? Quick.read()}.value
   let obj=try await Task.detached{try box.decrypt(k)}.value
   guard g==generation else{return}
-  data=obj;key=k;shown = !(obj["privacy"] as? Bool ?? false);lastAction=Date();event("已解锁")
+  data=obj;key=k;shown = !(obj["privacy"] as? Bool ?? false);lastAction=ProcessInfo.processInfo.systemUptime;event("已解锁")
   if online{cache()}
  }
  func enable()throws{guard open else{return};try Quick.enable(key)}

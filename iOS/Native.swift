@@ -192,7 +192,7 @@ struct CodeTile:View{
 struct PrivacyControl:View{
  @EnvironmentObject var v:Vault
  var body:some View{
-  Button{v.shown.toggle();v.lastAction=Date()}label:{
+  Button{v.shown.toggle();v.lastAction=ProcessInfo.processInfo.systemUptime}label:{
    Image(systemName:v.shown ? "eye":"eye.slash").font(.system(size:17,weight:.regular))
     .foregroundColor(muted).frame(width:44,height:44).contentShape(Rectangle())
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
@@ -542,7 +542,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.4").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.5").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -613,9 +613,9 @@ struct NativeLibrary:View {
     Text(copied ? "已复制":(!v.message.isEmpty ? v.message:"离线只读")).font(.footnote.bold()).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial,in:Capsule()).padding(.bottom,66).allowsHitTesting(false)
    }
   }
-  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Date()})
-  .onChange(of:query){_ in v.lastAction=Date()}
-  .onChange(of:label){_ in v.lastAction=Date()}
+  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=ProcessInfo.processInfo.systemUptime})
+  .onChange(of:query){_ in v.lastAction=ProcessInfo.processInfo.systemUptime}
+  .onChange(of:label){_ in v.lastAction=ProcessInfo.processInfo.systemUptime}
   .task(id:v.message){
    let value=v.message
    if !value.isEmpty && v.online{
@@ -623,10 +623,18 @@ struct NativeLibrary:View {
     if !Task.isCancelled && v.message==value{v.message=""}
    }
   }
+  .task{
+   while !Task.isCancelled {
+    try? await Task.sleep(nanoseconds:1_000_000_000)
+    if Task.isCancelled{return}
+    let minutes=min(30,max(1,v.data?["timeout"] as? Int ?? 5))
+    if ProcessInfo.processInfo.systemUptime-v.lastAction >= Double(minutes)*60{v.lock();return}
+   }
+  }
   .task{while !Task.isCancelled{
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
-   if Date().timeIntervalSince(v.lastAction)>Double(v.data?["timeout"] as? Int ?? 5)*60{v.lock();return}
+
    if draft==nil && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
   }}
  }
@@ -740,7 +748,7 @@ struct RelatedEditor:View {
  @EnvironmentObject var v:Vault
  @Binding var d:Draft
  func list(_ k:String)->[Row]{d.row[k] as? [Row] ?? []}
- func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)}
+ func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)}
  func binding(_ k:String,_ i:Int,_ field:String)->Binding<String>{
   Binding(get:{let a=list(k);return a.indices.contains(i) ? a[i].str(field):""},set:{newValue in
    var a=list(k);guard a.indices.contains(i) else{return}
@@ -781,7 +789,7 @@ struct Editor:View{
    Form{
     Section{HStack{Spacer();Mark(row:d.row,size:62);Spacer()}}.listRowBackground(Color.clear)
     Section("登录信息"){ForEach(["platform","name","user","pass","link"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(names[k] ?? k).font(.caption).foregroundStyle(.secondary)
       if k != "platform" && !v.shown{SecureField("未填写",text:text).id(k)}
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
@@ -792,12 +800,12 @@ struct Editor:View{
     Section("分类与补充"){
      VStack(alignment:.leading){
       Text("取码邮箱").font(.caption).foregroundColor(muted)
-      let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+      let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
       if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
       else{SecureField("邮箱地址",text:binding)}
      }
     ForEach(["group","totp","note","tags","expires","state"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
       Text(names[k] ?? k).font(.caption).foregroundColor(muted)
       if k != "group" && !v.shown{SecureField("未填写",text:text)}
@@ -846,7 +854,7 @@ struct Editor:View{
   }.confirmationDialog("放弃尚未保存的修改？",isPresented:$discard,titleVisibility:.visible){
    Button("放弃修改",role:.destructive){v.pending=nil;close()}
    Button("继续编辑",role:.cancel){}
-  }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Date()})
+  }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=ProcessInfo.processInfo.systemUptime})
  }
 }
 
