@@ -134,6 +134,7 @@ open class Main:ComponentActivity(){
  private var readOnly by mutableStateOf(true)
  private var editing by mutableStateOf<JSONObject?>(null)
  private var editTag=""
+ private var editConflict by mutableStateOf(false)
  private var selected by mutableStateOf("")
  private var revealed by mutableStateOf(false)
  private var manage=false
@@ -179,7 +180,7 @@ open class Main:ComponentActivity(){
  }
  override fun onWindowFocusChanged(focused:Boolean){super.onWindowFocusChanged(focused);if(focused)clearExpiredClip()}
  private fun lock(){
-  promptDraft=false;epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
+  editConflict=false;promptDraft=false;epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
  }
  override fun onStop(){super.onStop();lock()}
  override fun onUserInteraction(){super.onUserInteraction();last=System.currentTimeMillis()}
@@ -251,7 +252,7 @@ open class Main:ComponentActivity(){
      200,204->Reply(c.inputStream.bufferedReader().use{it.readText()},c.getHeaderField("ETag"),c.getHeaderField("Set-Cookie")?.substringBefore(';'))
      304->Reply("",validator,null)
      401->error("请验证设备访问码")
-     412->error("其他设备已修改，请保留本次内容，返回后同步")
+     412->error("其他设备已修改，请先核对最新版本")
      else->error("服务响应 "+c.responseCode)
     }
    }finally{c.disconnect()}
@@ -315,7 +316,7 @@ open class Main:ComponentActivity(){
   val row=JSONObject(item.toString()).put("changed",System.currentTimeMillis())
   if(old.isNotEmpty()&&old!=row.text("pass")){
    val hist=JSONArray().put(JSONObject().put("name","历史密码").put("value",old).put("secret",true))
-   row.optJSONArray("history")?.let{a->repeat(a.length()){hist.put(a.get(it))}}
+   row.optJSONArray("history")?.let{a->repeat(if(a.length()==5)4 else a.length()){hist.put(a.get(it))}}
    row.put("history",hist)
   }
   if(i<0)arr.put(row) else arr.put(i,row)
@@ -327,7 +328,10 @@ open class Main:ComponentActivity(){
   try{
   val source=box!!;val k=key!!
   val next=withContext(Dispatchers.Default){seal(data,source,k)}
-  val r=request("/api/vault",next.toString(),base)
+  val r=try{request("/api/vault",next.toString(),base)}catch(e:Exception){
+   if(editing!=null && e.message?.startsWith("其他设备已修改")==true)editConflict=true
+   throw e
+  }
   tag=r.tag?:error("请重新同步");box=next;db=data;done()
   event("已保存更改")
   message=if(device.cache(next.toString()))"已保存" else "服务器已保存，本机离线副本未更新"
@@ -502,7 +506,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.2",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.3",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -541,7 +545,11 @@ open class Main:ComponentActivity(){
     }
    }){Text("继续编辑")}
   },dismissButton={TextButton(onClick={pending=null;promptDraft=false}){Text("丢弃")}})
-  fun back(){when{edit!=null->{pending=null;editing=null};selected!=""->selected="";page!=""->page="";query!=""->query="";else->tab=0}}
+  var discard by remember{mutableStateOf(false)}
+  if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃尚未保存的修改？")},confirmButton={
+   TextButton(onClick={pending=null;editing=null;editConflict=false;discard=false}){Text("放弃修改")}
+  },dismissButton={TextButton(onClick={discard=false}){Text("继续编辑")}})
+  fun back(){when{edit!=null->{if(pending!=null)discard=true else {editConflict=false;editing=null}};selected!=""->selected="";page!=""->page="";query!=""->query="";else->tab=0}}
   BackHandler(page.isNotEmpty()||edit!=null||selected!=""||tab!=0||query!=""){if(!busy)back()}
   LaunchedEffect(tab,selected){if(tab==1||selected!="")while(true){tick=System.currentTimeMillis();delay(1000)}}
   val activeIcon=listOf("KeyRound","Timer","Dices","Settings")
@@ -598,7 +606,7 @@ open class Main:ComponentActivity(){
      if(inner)Round("ChevronLeft","返回"){if(!busy)back()}
      Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";page.isNotEmpty()->page;tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
-     if(edit!=null)Button(enabled=!busy&&edit.title()!="未命名",onClick={
+     if(edit!=null)Button(enabled=!busy&&!editConflict&&edit.title()!="未命名",onClick={
     val groupName=edit.text("group").trim()
     if(groupName in listOf("全部","收藏","回收站")&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
      message="该名称已用于系统分类，请换个分组名";return@Button
@@ -622,7 +630,19 @@ open class Main:ComponentActivity(){
     }
     if(readOnly)Text(if(needCode)"只读 · 请锁定后验证设备" else "离线只读 · 正在尝试重连",color=subdued,fontSize=13.sp)
     when{
-     edit!=null->Editor(edit,groups)
+     edit!=null->{
+      if(editConflict)Panel{
+       Text("其他设备已更新。原记录不会被覆盖。",Modifier.padding(12.dp))
+       TextButton(enabled=!busy,onClick={runJob{
+        sync()
+        if(key!=null&&!readOnly){
+         val copy=JSONObject(edit.toString()).put("uid",UUID.randomUUID().toString()).put("name",edit.text("name")+"（副本）")
+         editTag=tag;editConflict=false;checkpoint(copy);message="正在编辑副本，请确认后保存"
+        }
+       }}){Text("同步并转为新副本")}
+      }
+      Editor(edit,groups)
+     }
      current!=null->Detail(current,tick)
      page=="回收站"->{
       val deleted=all.filter{it.optLong("trash")>0L}
@@ -1097,6 +1117,7 @@ open class Main:ComponentActivity(){
     if(device.clearDav()){account="";secret="";saved=false;keep=false;status="已清除"}else status="清除失败，请重试"
    }){Text("清除本机凭据")}
    Button(modifier=Modifier.fillMaxWidth(),enabled=!sending&&account.isNotBlank()&&':' !in account&&secret.isNotEmpty()&&box!=null,onClick={
+    val sourceTag=tag
     val content=checkNotNull(box).toString().toByteArray()
     val auth=android.util.Base64.encodeToString((account.trim()+":"+secret.trim()).toByteArray(),android.util.Base64.NO_WRAP)
     val name="Mimaji-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().take(8)+".json"
@@ -1104,6 +1125,10 @@ open class Main:ComponentActivity(){
     status="";sending=true
     scope.launch{
      try{
+      status="正在核对 NAS 最新版本…"
+      check(sourceTag.isNotEmpty()&&!readOnly){"请先连接 NAS。离线时可导出本地副本"}
+      val latest=request("/api/vault")
+      check(latest.tag==sourceTag&&tag==sourceTag&&key!=null){"NAS 版本已变化，请同步后重试"}
       status="正在连接坚果云…"
       withContext(Dispatchers.IO){
        val client=okhttp3.OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).callTimeout(45,java.util.concurrent.TimeUnit.SECONDS).build()
@@ -1136,7 +1161,7 @@ open class Main:ComponentActivity(){
       is java.net.UnknownHostException->"无法解析坚果云域名，请检查 DNS"
       is javax.net.ssl.SSLException->"坚果云安全连接失败"
       is java.io.InterruptedIOException->"连接超时，请检查网络"
-      else->"无法连接坚果云，请检查网络"
+      else->"无法连接 NAS 或坚果云，请检查网络"
      }}finally{sending=false}
     }
    }){Text(if(sending)"上传中…" else "备份加密密码库")}
@@ -1216,7 +1241,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.2",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.3",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
