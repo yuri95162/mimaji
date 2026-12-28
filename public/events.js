@@ -5,6 +5,13 @@ function custom(f = { name: '', value: '', secret: true }) {
   let n = ++customIndex;
   return `<div class="custom"><div class="row">${input('fn' + n, '字段名称', f.name)}${btn('remove', 'Trash2', '移除字段', 'ib danger')}</div><label class="input"><span>内容</span><textarea class="${f.secret ? 'obscured' : ''}" rows="2" spellcheck="false">${esc(f.value)}</textarea></label><label class="check"><input type="checkbox" ${f.secret ? 'checked' : ''}>遮挡此字段</label></div>`;
 }
+function linkedValues(){
+  return $$('#linkedRows .custom').map(n=>({
+    name:n.querySelector('input').value.trim(),
+    value:n.querySelector('textarea').value,
+    secret:n.querySelector('[type=checkbox]').checked
+  }));
+}
 function maskEditor(){
   const hide=isHidden();
   for(const id of ['user','pass','totp','link','mailBoxInput','name','tags']){
@@ -26,7 +33,8 @@ function edit(d = empty(), isNew = false) {
   modal(
     isNew ? '新增密码' : '编辑密码',
     brandEditor(d) +
-      input('platform', '名称', d.platform, '例如 Apple、家庭 NAS') +
+      input('platform', '平台', d.platform, '例如 Apple、家庭 NAS') +
+      input('name','名称',d.name,'别名或编号') +
       input('user', '账号', d.user, '邮箱、手机号或用户名') +
       input(
         'pass',
@@ -55,7 +63,7 @@ function edit(d = empty(), isNew = false) {
       '<details ' +
       (d.fields.length || d.name || d.tags || d.expires || d.state ? 'open' : '') +
       '><summary>更多信息与自定义字段</summary>' +
-      input('name', '别名或编号', d.name) +
+      '' +
       input('tags', '标签', d.tags, '多个标签以逗号分隔') +
       '<div class="grid">' +
       input('expires', '到期日期', d.expires, '', 'date') +
@@ -76,6 +84,9 @@ function edit(d = empty(), isNew = false) {
       '</div>' +
       action('addField', '自定义字段', 'quiet', 'Plus') +
       '</details>' +
+      '<details '+(d.refs.length||d.legacyRaw?'open':'')+'><summary>关联信息与原始说明</summary>'+
+      '<div id="linkedRows">'+d.refs.map(custom).join('')+'</div>'+action('addRef','添加关联信息','quiet','Plus')+
+      '<label class="input"><span>原始说明</span><textarea id="rawNote" rows="3">'+esc(d.legacyRaw)+'</textarea></label></details>'+
       (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除此条原始说明与关联信息</label>' : ''),
     action('close', '取消', 'secondary') + action('ok', '保存'),
     async () => {
@@ -103,8 +114,11 @@ function edit(d = empty(), isNew = false) {
       r.icon = val('brandId');
       r.note = val('note');
       r.pass = val('pass');
+      r.refs=linkedValues().filter(x=>x.value);
+      r.legacyRaw=val('rawNote');
+      r.linkCleared=!r.link && !!(d.link||d.linkCleared||$('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
-      need(r.platform, '请填写名称');
+      need(r.platform||r.name, '请填写平台或名称');
       if (r.link && r.link !== d.link) {
         const url = websiteUrl(r.link);
         need(url, '请输入网址或 IP:端口，地址中不能包含账号密码');
@@ -113,13 +127,13 @@ function edit(d = empty(), isNew = false) {
       if (r.totp && (isNew || r.totp !== d.totp)) {
         need(!existingToken(r.totp,r.uid),'此口令已保存，请在验证码页查看');
       }
-      r.fields = $$('.custom')
+      r.fields = $$('#customs .custom')
         .map((n) => ({
           name: n.querySelector('input').value.trim(),
           value: n.querySelector('textarea').value,
           secret: n.querySelector('[type=checkbox]').checked,
         }))
-        .filter((f) => f.name || f.value);
+        .filter((f) => f.value);
       need(
         r.fields.every((f) => f.name && f.value),
         '请补全自定义字段或移除空项',
@@ -167,6 +181,10 @@ function edit(d = empty(), isNew = false) {
   sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
   maskEditor();
   chooseBrand();
+  $('#link').addEventListener('input',()=>$('#link').dataset.edited='1');
+  for(const field of sheet.querySelectorAll('input,textarea')){
+    field.autocomplete='off';field.setAttribute('data-1p-ignore','');field.setAttribute('data-lpignore','true');
+  }
   $('#newGroupWrap').hidden = $('#groupChoice').value !== '__new_group__';
   sheet.querySelector('.formbody').oninput = () => (dirty = true);
   sheet.querySelector('.formbody').onchange = (e) => {
@@ -359,6 +377,31 @@ async function run(a, v, b) {
       return settings();
     case 'backup':
       return backups();
+    case 'nutstore':
+      return modal('坚果云备份',info('只上传 NAS 当前保存的加密密码库。坚果云账号与第三方应用密码将通过 NAS 发送至坚果云，不在密码集保存。每次新建一个文件。')+
+        input('davUser','坚果云账号','','注册邮箱')+input('davSecret','第三方应用密码','','请勿使用登录密码','password'),
+        action('ok','备份加密密码库'),async()=>{
+          const account=val('davUser').trim(),secret=val('davSecret');
+          need(account&&secret&&!account.includes(':'),'请输入账号和第三方应用密码');
+          $('#davSecret').value='';
+          const res=await request('nutstore','POST',JSON.stringify({account,secret}),{'If-Match':etag});
+          const result=await res.json();
+          if(token!==epoch)return;
+          dismiss(true);logEvent('坚果云备份','成功');toast('已备份 '+result.name);
+        });
+    case 'groupsEdit':{
+      const groups=groupNames();
+      need(groups.length,'暂无分组，可在编辑记录时新建');
+      return modal('管理分组',select('groupSource','原分组',groups.map(g=>[g,g]),groups[0])+
+        input('groupDest','目标分组','','新名称或已有分组名称')+info('输入已有分组将合并。留空只移出分组，不删除记录。'),
+        action('ok','确认修改'),async()=>{
+          const from=val('groupSource'),to=val('groupDest').trim();
+          const count=db.rows.filter(r=>!r.trash&&r.group===from).length;
+          need(from!==to,'分组名称未变化');
+          if(!confirm('将 '+count+' 条有效记录'+(to?'移到「'+to+'」':'移出分组')+'？'))return;
+          await commit({...db,rows:db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r)},'分组已更新',()=>{if(mode==='g:'+from)mode=to?'g:'+to:'all'});
+        });
+    }
     case 'batch':
       return batchDialog();
     case 'pickall': {
@@ -471,9 +514,12 @@ async function run(a, v, b) {
       return edit(empty(), true);
     case 'edit':
       return edit(d);
+    case 'addRef':
+      $('#linkedRows').insertAdjacentHTML('beforeend',custom());
+      $('#linkedRows .custom:last-child input').focus();dirty=true;return;
     case 'addField':
       $('#customs').insertAdjacentHTML('beforeend', custom());
-      $('.custom:last-child input').focus();
+      $('#customs .custom:last-child input').focus();
       return;
     case 'remove':
       b.closest('.custom').remove();

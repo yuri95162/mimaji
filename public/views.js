@@ -38,7 +38,7 @@ function menu() {
   const groups = groupNames();
   return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, m==='mail'?'':subset(m).length)).join('')}</div>
  ${groups.length ? '<h4>我的分组</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], subset('g:' + g).length)).join('') : ''}
- <h4>工具</h4>${action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
+ <h4>工具</h4>${action('groupsEdit','管理分组','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
 }
 function sidebar() {
   return `<div class="brand">${mark}<strong>密码集</strong></div><div class="sidenav">${menu()}</div><div class="sidefoot">${action('settings', '设置', 'nav', 'Settings') + btn('lock', demo ? 'LogOut' : 'LockKeyhole', demo ? '退出演示' : '立即锁定', 'ib glass')}</div>`;
@@ -63,7 +63,7 @@ function draw() {
       '</main><section id="detail"></section>'
     : `<aside>${sidebar()}</aside>
  <main class="listpane"><div class="listhead"><div class="row spaced"><button class="mob ib" data-a="menu" aria-label="分类菜单">${I('Menu', 22)}</button>
- <h1 class="clip">${esc(pageName())}</h1><span id="count"></span><div class="grow"></div>${(mode === 'trash' && subset('trash').length ? action('clearTrash', '清空', 'quiet danger', 'Trash2') : '') + btn('sort', 'ArrowDownUp', '排序', 'ib sort') + btn('add', 'Plus', '新增密码', 'plus ib')}</div>
+ <h1 class="clip">${esc(pageName())}</h1><span id="count"></span><div class="grow"></div>${(mode === 'trash' && subset('trash').length ? action('clearTrash', '清空', 'quiet danger', 'Trash2') : '') + action('batch','选择','quiet') + btn('sort', 'ArrowDownUp', '排序', 'ib sort') + btn('add', 'Plus', '新增密码', 'plus ib')}</div>
  <div class="search">${I('Search', 17)}<input id="query" type="search" placeholder="搜索密码、账号或网站" value="${esc(q)}" autocapitalize="off" autocomplete="off" aria-label="搜索密码"><kbd>⌘ K</kbd></div></div>
  <section id="records"></section>
  <div class="mob dock">${
@@ -143,7 +143,7 @@ function drawList() {
       : list
           .map(
             (d) =>
-              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(label(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && d.totp && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
+              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(recordTitle(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && d.totp && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
           )
           .join('') ||
         (mobile.matches
@@ -210,7 +210,7 @@ function detail() {
     { active: '可用', used: '已用', off: '停用' }[d.state],
   ].filter(Boolean);
   scroll.innerHTML = `<div class="detailwrap">
- <div class="hero">${tile(d)}<h2>${esc(label(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
+ <div class="hero">${tile(d)}<h2>${esc(recordTitle(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
  ${creds ? '<div class="card">' + creds + '</div>' : ''}
  ${mailBox(d) && !d.trash ? action('mailCode','获取邮件验证码','secondary wide','Envelope',d.uid) : ''}
  ${d.totp ? `<div class="card"><div class="field otp"><div class="grow"><small>动态验证码</small><b ${isHidden() ? '' : 'data-code="' + d.uid + '"'}>${isHidden() ? '••• •••' : '—'}</b></div><i class="ring"></i>${btn('code', 'Copy', '复制验证码')}</div></div>` : ''}
@@ -284,7 +284,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.5</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.6</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -295,6 +295,7 @@ function settings() {
       (demo
         ? info('演示库使用虚构数据，修改仅本次有效。')
         : option('change', '更换主密码', 'KeyRound') + option('logout', '断开此设备', 'LogOut')) +
+        option('groupsEdit','管理分组','Folder') +
         option('showEventLog', '查看操作及登录日志', 'List') +
         (legacyCount
           ? option('clearLegacyInfo', '清除旧版原始说明与关联信息', 'Trash2', '', 'danger')
@@ -312,6 +313,7 @@ function backups() {
       option('import', '导入加密文件', 'FileUp') +
       option('csv', '导入 CSV 表格', 'FileText') +
       option('export', '下载加密备份', 'FileDown') +
+      (demo?'':option('nutstore','坚果云备份','Cloud')) +
       info(
         demo
           ? '演示环境不读取私人文件。连接 NAS 后可使用导入和备份。'

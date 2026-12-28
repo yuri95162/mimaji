@@ -75,6 +75,7 @@ function empty() {
     tags: '',
     expires: '',
     link: '',
+    linkCleared: false,
     linkTitle: '',
     note: '',
     state: '',

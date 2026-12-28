@@ -146,7 +146,7 @@ function batchDialog() {
       rows
         .map(
           (r) =>
-            `<label class="check"><input type="checkbox" data-batch="${r.uid}"><span class="clip">${esc(label(r))} · ${esc(isHidden() ? '••••' : sub(r))}</span></label>`,
+            `<label class="check"><input type="checkbox" data-batch="${r.uid}"><span class="clip">${esc(recordTitle(r))} · ${esc(isHidden() ? '••••' : sub(r))}</span></label>`,
         )
         .join(''),
     mode === 'trash'
@@ -244,12 +244,14 @@ function holdEditor() {
   const choice=val('groupChoice');
   r.group=choice==='__new_group__'?val('newGroup').trim():choice.slice(6);
   r.icon = val('brandId');
+  r.refs=linkedValues();r.legacyRaw=val('rawNote');r.linkCleared=!r.link&&!!(editorSource.d.link||r.linkCleared||$('#link').dataset.edited);
   if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
-  r.fields = $$('.custom').map((n) => ({
+  r.fields = $$('#customs .custom').map((n) => ({
     name: n.querySelector('input').value,
     value: n.querySelector('textarea').value,
     secret: n.querySelector('[type=checkbox]').checked,
   }));
+  if(val('mailBoxInput'))r.fields.push({name:'取码邮箱',value:val('mailBoxInput'),secret:false});
   draftBox = seal({ r, isNew: editorSource.isNew, etag }, key, salt).catch(() => null);
 }
 async function resumeEditor(held, k, version) {

@@ -198,7 +198,7 @@ function siteFor(r) {
   const raw = String(r?.link || '').trim();
   const saved = websiteUrl(raw);
   if (saved) return saved;
-  if (raw) return '';
+  if (raw || r.linkCleared) return '';
   const id = identify(r);
   const host = (china[id] || '')
     .split('|')

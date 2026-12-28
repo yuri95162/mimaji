@@ -346,3 +346,52 @@ func TestLegacyGapsStayDeleted(t *testing.T) {
 		t.Fatal("migration floor")
 	}
 }
+
+func TestNutstore(t *testing.T) {
+	cookie := testSession(t)
+	data := sampleBox(7)
+	if err := atomic("vault.json", data); err != nil {
+		t.Fatal(err)
+	}
+	original := backupHTTP.Transport
+	defer func() { backupHTTP.Transport = original }()
+	status := 201
+	calls := 0
+	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		b, err := io.ReadAll(r.Body)
+		u, p, ok := r.BasicAuth()
+		if err != nil || r.Method != "PUT" || r.URL.Scheme != "https" || r.URL.Host != "dav.jianguoyun.com" || !bytes.HasPrefix([]byte(r.URL.Path), []byte("/dav/Mimaji-")) || !bytes.Equal(b, data) || !ok || u != "test" || p != "demo" || r.Header.Get("If-None-Match") != "*" {
+			t.Fatal("wrong backup request")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(nil)), Header: http.Header{"Location": []string{"https://example.org"}}}, nil
+	})
+	call := func(auth bool, match string, want int) {
+		req := httptest.NewRequest("POST", "/api/nutstore", bytes.NewBufferString("{\"account\":\"test\",\"secret\":\"demo\"}"))
+		req.Header.Set("X-Mimaji", "1")
+		req.Header.Set("If-Match", match)
+		if auth {
+			req.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		api(w, req)
+		if w.Code != want || bytes.Contains(w.Body.Bytes(), []byte("demo")) {
+			t.Fatalf("status %d, expected %d", w.Code, want)
+		}
+	}
+	call(false, tag(data), 401)
+	call(true, "stale", 412)
+	if calls != 0 {
+		t.Fatal("unexpected upload")
+	}
+	call(true, tag(data), 200)
+	status = 401
+	call(true, tag(data), 403)
+	status = 302
+	call(true, tag(data), 502)
+	status = 429
+	call(true, tag(data), 429)
+	if calls != 4 {
+		t.Fatal("unexpected request count")
+	}
+}
