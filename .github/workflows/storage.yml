@@ -1,0 +1,18 @@
+name: Small volume recovery
+on:
+  push:
+    branches: [test/1.1.5-mobile-2.0.9]
+    paths: [storage_test.go, .github/workflows/storage.yml]
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          CGO_ENABLED=0 go test -c -o storage-test main.go main_test.go storage_test.go
+          docker run --rm --network none --read-only --cap-drop ALL --user 10001:10001 --tmpfs /tmp:size=2m,mode=1777 -v "$PWD/storage-test:/storage-test:ro" -e MIMAJI_TMPFS_TEST=1 alpine:3.22 /storage-test -test.v -test.run TestSmallVolume
