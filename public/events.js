@@ -63,7 +63,6 @@ function edit(d = empty(), isNew = false) {
       '<details ' +
       (d.fields.length || d.name || d.tags || d.expires || d.state ? 'open' : '') +
       '><summary>更多信息与自定义字段</summary>' +
-      '' +
       input('tags', '标签', d.tags, '多个标签以逗号分隔') +
       '<div class="grid">' +
       input('expires', '到期日期', d.expires, '', 'date') +
@@ -384,7 +383,13 @@ async function run(a, v, b) {
           const account=val('davUser').trim(),secret=val('davSecret');
           need(account&&secret&&!account.includes(':'),'请输入账号和第三方应用密码');
           $('#davSecret').value='';
-          const res=await request('nutstore','POST',JSON.stringify({account,secret}),{'If-Match':etag});
+          let res;
+          try{res=await request('nutstore','POST',JSON.stringify({account,secret}),{'If-Match':etag})}
+          catch(e){
+            if(e.status===403)throw Error('坚果云拒绝访问，请检查账号、应用密码及写入权限');
+            if(e.status===502)throw Error('坚果云暂时不可用，请检查 NAS 网络与云空间');
+            throw e;
+          }
           const result=await res.json();
           if(token!==epoch)return;
           dismiss(true);logEvent('坚果云备份','成功');toast('已备份 '+result.name);

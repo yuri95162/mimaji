@@ -210,7 +210,7 @@ function detail() {
     { active: '可用', used: '已用', off: '停用' }[d.state],
   ].filter(Boolean);
   scroll.innerHTML = `<div class="detailwrap">
- <div class="hero">${tile(d)}<h2>${esc(recordTitle(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
+ <div class="hero">${tile(d)}<h2>${esc(recordTitle(d))}</h2><div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
  ${creds ? '<div class="card">' + creds + '</div>' : ''}
  ${mailBox(d) && !d.trash ? action('mailCode','获取邮件验证码','secondary wide','Envelope',d.uid) : ''}
  ${d.totp ? `<div class="card"><div class="field otp"><div class="grow"><small>动态验证码</small><b ${isHidden() ? '' : 'data-code="' + d.uid + '"'}>${isHidden() ? '••• •••' : '—'}</b></div><i class="ring"></i>${btn('code', 'Copy', '复制验证码')}</div></div>` : ''}
