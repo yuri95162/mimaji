@@ -142,7 +142,7 @@ function batchDialog() {
   need(rows.length, '请先选择有记录的分类');
   modal(
     '批量整理',
-    action('pickall', '全选或取消全选', 'quiet', 'CheckCheck') +
+    '<div class="pickSummary"><strong id="batchCount"></strong>'+action('pickall','全选','quiet')+'</div>'+
       rows
         .map(
           (r) =>
@@ -153,8 +153,17 @@ function batchDialog() {
       ? action('batchRestore', '恢复')
       : action('batchTrash', '回收站', 'secondary') +
           action('batchFav', '收藏', 'secondary') +
-          action('batchGroup', '分组'),
+          action('batchGroup', '移动分组'),
   );
+  const count=$('#batchCount');
+  function update(){
+    const n=$$('[data-batch]:checked').length;
+    count.textContent='已选 '+n+' / '+rows.length;
+    sheet.querySelector('[data-a=pickall]').textContent=n===rows.length?'取消全选':'全选';
+    sheet.querySelectorAll('footer button').forEach(el=>el.disabled=!n);
+  }
+  sheet.querySelector('.formbody').addEventListener('change',update);
+  update();
 }
 function doBatch(a) {
   let ids = selectedBatch

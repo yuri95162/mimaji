@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -302,7 +303,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.6", s.Addr)
+	log.Println("Mimaji 1.1.7", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -815,38 +816,63 @@ func serveInbox(w http.ResponseWriter, r *http.Request) {
 	enc.Encode(map[string]any{"ok": true, "item": m})
 }
 
-var backupHTTP = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var backupHTTP = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func sendBackup(w http.ResponseWriter, r *http.Request, current []byte) {
 	var cred struct{ Account, Secret string }
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&cred) != nil || cred.Account == "" || cred.Secret == "" || strings.Contains(cred.Account, ":") {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&cred) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	cred.Account = strings.TrimSpace(cred.Account)
+	cred.Secret = strings.TrimSpace(cred.Secret)
+	if cred.Account == "" || cred.Secret == "" || strings.Contains(cred.Account, ":") {
 		w.WriteHeader(400)
 		return
 	}
 	name := "Mimaji-" + time.Now().UTC().Format("20060102-150405") + "-" + random()[:10] + ".json"
-	req, err := http.NewRequestWithContext(r.Context(), "PUT", "https://dav.jianguoyun.com/dav/"+name, bytes.NewReader(current))
-	if err != nil {
-		w.WriteHeader(500)
+	ctx, cancel := context.WithTimeout(r.Context(), 32*time.Second)
+	defer cancel()
+	const folder = "https://dav.jianguoyun.com/dav/Mimaji/"
+	for _, method := range []string{"MKCOL", "PUT"} {
+		path := folder
+		var payload io.Reader
+		if method == "PUT" {
+			path += name
+			payload = bytes.NewReader(current)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, path, payload)
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		req.SetBasicAuth(cred.Account, cred.Secret)
+		if method == "PUT" {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("If-None-Match", "*")
+		}
+		res, err := backupHTTP.Do(req)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		res.Body.Close()
+		code := res.StatusCode
+		if code == 200 || code == 201 || code == 204 || (method == "MKCOL" && code == 405) {
+			continue
+		}
+		w.Header().Set("X-Backup-Stage", method)
+		w.Header().Set("X-Backup-Status", strconv.Itoa(code))
+		switch code {
+		case 401, 403:
+			w.WriteHeader(403)
+		case 429:
+			w.WriteHeader(429)
+		default:
+			w.WriteHeader(502)
+		}
 		return
 	}
-	req.SetBasicAuth(cred.Account, cred.Secret)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("If-None-Match", "*")
-	res, err := backupHTTP.Do(req)
-	if err != nil {
-		w.WriteHeader(502)
-		return
-	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case 200, 201, 204:
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"name": name})
-	case 401, 403:
-		w.WriteHeader(403)
-	case 429:
-		w.WriteHeader(429)
-	default:
-		w.WriteHeader(502)
-	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"name": name})
 }

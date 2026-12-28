@@ -59,6 +59,7 @@ s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synth
   key=k;db=data;''')
 # Only the isolated sample build permits screenshots.
 s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
+s=s.replace('host="https://nas.example.com";readOnly=false','host="https://nas.example.com";tag="synthetic";readOnly=false').replace('val r=request("/api/vault",next.toString(),base)','check(decrypt(next,k).rows().size==8);db=data;done();message="已保存";return;val r=request("/api/vault",next.toString(),base)')
 p.write_text(s)
 PY
 gradle assembleDebug --max-workers=3
@@ -108,8 +109,37 @@ def dump():
    return open("page.xml").read()
   time.sleep(.7)
  raise AssertionError("failed to read UI")
+def shot(name):
+ with open(os.path.join(os.environ["RUNNER_TEMP"],"shots",name+".png"),"wb") as img:
+  subprocess.run(["adb","exec-out","screencap","-p"],stdout=img,check=True)
+node=next(n for n in ET.parse("page.xml").iter() if n.get("text")=="Apple")
+x,y,r,b=map(int,re.findall(r"\d+",node.get("bounds")))
+pos=[str((x+r)//2),str((y+b)//2)]
+subprocess.run(["adb","shell","input","swipe",*pos,*pos,"850"],check=True)
+assert "多选" in dump()
+shot("longpress")
+hit("多选")
+assert "已选 1" in dump()
+hit("微信")
+assert "已选 2" in dump()
+shot("selection")
+hit("移动分组")
+assert "确认移动" in dump()
+shot("move")
+subprocess.run(["adb","shell","input","keyevent","4"],check=True)
+assert "已选 2" in dump()
+hit("返回")
+assert "搜索账号" in dump()
+print("LONG_PRESS_SELECTION_OK")
 hit("Apple")
 page=dump()
+hit("编辑")
+assert "编辑记录" in dump()
+shot("save-top")
+hit("保存")
+page=dump()
+assert "账号详情" in page
+print("HEADER_SAVE_OK")
 assert "打开网站" in page and "账号详情" in page
 hit("返回")
 assert "搜索账号" in dump()

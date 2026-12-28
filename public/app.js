@@ -213,7 +213,7 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
       body,
       headers: { 'X-Mimaji': '1', ...headers },
       cache: 'no-store', redirect: 'error',
-      signal: signal || AbortSignal.timeout(18000),
+      signal: signal || AbortSignal.timeout(path==='nutstore'?37000:18000),
     });
   } catch {
     throw Error('无法连接 NAS，请检查网络后重试');
@@ -230,7 +230,7 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
           500: '无法读取或保存，请检查数据目录与备份',
         }[res.status] || '请求失败，请稍后重试',
       ),
-      { status: res.status },
+      { status: res.status, davCode:res.headers.get('X-Backup-Status'),davStage:res.headers.get('X-Backup-Stage') },
     );
   return res;
 }
@@ -244,7 +244,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.6</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.7</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {

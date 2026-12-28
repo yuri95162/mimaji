@@ -175,6 +175,11 @@ function edit(d = empty(), isNew = false) {
       if (!mobile.matches) $('.selected')?.scrollIntoView({ block: 'nearest' });
     },
   );
+  const top=sheet.querySelector('header');
+  top.classList.add('editTop');
+  if(!top.querySelector('.sheetUp'))top.querySelector('h2').before(sheet.querySelector('footer [data-a=close]'));
+  top.querySelector('.ib:last-child').replaceWith(sheet.querySelector('footer [data-a=ok]'));
+  sheet.querySelector('footer').remove();
   editorSource = { d, isNew };
   sheet.querySelectorAll('[data-a=see]').forEach(el=>el.remove());
   sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
@@ -377,15 +382,19 @@ async function run(a, v, b) {
     case 'backup':
       return backups();
     case 'nutstore':
-      return modal('坚果云备份',info('只上传 NAS 当前保存的加密密码库。坚果云账号与第三方应用密码将通过 NAS 发送至坚果云，不在密码集保存。每次新建一个文件。')+
+      return modal('坚果云备份',info('只上传 NAS 当前保存的加密密码库。坚果云账号与第三方应用密码将通过 NAS 发送至坚果云，不在密码集保存。每次在 Mimaji 文件夹新建一个文件。')+
         input('davUser','坚果云账号','','注册邮箱')+input('davSecret','第三方应用密码','','请勿使用登录密码','password'),
         action('ok','备份加密密码库'),async()=>{
-          const account=val('davUser').trim(),secret=val('davSecret');
+          const account=val('davUser').trim(),secret=val('davSecret').trim();
           need(account&&secret&&!account.includes(':'),'请输入账号和第三方应用密码');
           $('#davSecret').value='';
           let res;
           try{res=await request('nutstore','POST',JSON.stringify({account,secret}),{'If-Match':etag})}
           catch(e){
+            if(e.davCode){
+              const hint={401:'请使用坚果云账号和第三方应用密码',403:'请检查应用授权和目录写入权限',404:'请检查备份目录',409:'请检查 Mimaji 文件夹',412:'文件冲突，请重试',429:'请求过于频繁，请稍后再试',507:'云空间不足'}[e.davCode];
+              throw Error((e.davStage==='MKCOL'?'创建目录':'上传')+'失败 ('+e.davCode+') · '+(hint||'请检查 WebDAV 服务'));
+            }
             if(e.status===403)throw Error('坚果云拒绝访问，请检查账号、应用密码及写入权限');
             if(e.status===502)throw Error('坚果云暂时不可用，请检查 NAS 网络与云空间');
             throw e;
@@ -413,6 +422,7 @@ async function run(a, v, b) {
       let nodes = $$('[data-batch]'),
         checked = nodes.some((x) => !x.checked);
       nodes.forEach((n) => (n.checked = checked));
+      nodes[0]?.dispatchEvent(new Event('change',{bubbles:true}));
       return;
     }
     case 'batchGroup':

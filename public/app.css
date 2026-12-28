@@ -2226,3 +2226,9 @@ dialog #notice {
 .mailItem .mailMeta time{font-size:12px;opacity:.75}
 #mailMore:not([hidden]){display:block;margin:12px auto;padding:12px 26px}
 #mailMore[hidden]{display:none}
+
+dialog header.editTop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.editTop button{min-height:40px;padding:0 16px;border-radius:22px}
+.editTop h2{font-size:18px;text-align:center}
+.pickSummary{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--panel,#f5f7fa);border-radius:16px;padding:6px 14px;z-index:1}
+.check:has([data-batch]){padding:12px 8px;margin:0;border-bottom:1px solid var(--line);cursor:pointer}

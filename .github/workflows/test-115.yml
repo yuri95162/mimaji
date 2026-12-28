@@ -1,4 +1,4 @@
-name: Test NAS amd64 1.1.6
+name: Test NAS amd64 1.1.7
 on:
   push:
     branches: [test/1.1.5-mobile-2.0.9]
@@ -18,11 +18,11 @@ jobs:
           go test -race -count=2 main.go main_test.go
           node inbox.test.mjs
       - run: |
-          docker build --platform linux/amd64 -t mimaji-test:1.1.6 .
-          docker run -d --name review --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:uid=10001,gid=10001,mode=700 -p 127.0.0.1:17886:8080 mimaji-test:1.1.6
+          docker build --platform linux/amd64 -t mimaji-test:1.1.7 .
+          docker run -d --name review --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:uid=10001,gid=10001,mode=700 -p 127.0.0.1:17886:8080 mimaji-test:1.1.7
           curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:17886/healthz | grep -x ok
-          docker save -o mimaji-test-1.1.6-amd64.tar mimaji-test:1.1.6
+          docker save -o mimaji-test-1.1.7-amd64.tar mimaji-test:1.1.7
       - uses: actions/upload-artifact@v4
         with:
           name: mimaji-test-amd64
-          path: mimaji-test-1.1.6-amd64.tar
+          path: mimaji-test-1.1.7-amd64.tar

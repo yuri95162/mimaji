@@ -356,12 +356,22 @@ func TestNutstore(t *testing.T) {
 	original := backupHTTP.Transport
 	defer func() { backupHTTP.Transport = original }()
 	status := 201
+	folderStatus := 201
+	folders := 0
 	calls := 0
 	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "MKCOL" {
+			folders++
+			u, p, ok := r.BasicAuth()
+			if r.URL.String() != "https://dav.jianguoyun.com/dav/Mimaji/" || !ok || u != "test" || p != "demo" || r.Body != nil {
+				t.Fatal("bad collection request")
+			}
+			return &http.Response{StatusCode: folderStatus, Body: http.NoBody}, nil
+		}
 		calls++
 		b, err := io.ReadAll(r.Body)
 		u, p, ok := r.BasicAuth()
-		if err != nil || r.Method != "PUT" || r.URL.Scheme != "https" || r.URL.Host != "dav.jianguoyun.com" || !bytes.HasPrefix([]byte(r.URL.Path), []byte("/dav/Mimaji-")) || !bytes.Equal(b, data) || !ok || u != "test" || p != "demo" || r.Header.Get("If-None-Match") != "*" {
+		if err != nil || r.Method != "PUT" || r.URL.Scheme != "https" || r.URL.Host != "dav.jianguoyun.com" || !bytes.HasPrefix([]byte(r.URL.Path), []byte("/dav/Mimaji/Mimaji-")) || !bytes.Equal(b, data) || !ok || u != "test" || p != "demo" || r.Header.Get("If-None-Match") != "*" {
 			t.Fatal("wrong backup request")
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(nil)), Header: http.Header{"Location": []string{"https://example.org"}}}, nil
@@ -385,13 +395,16 @@ func TestNutstore(t *testing.T) {
 		t.Fatal("unexpected upload")
 	}
 	call(true, tag(data), 200)
+	folderStatus = 403
+	call(true, tag(data), 403)
+	folderStatus = 405
 	status = 401
 	call(true, tag(data), 403)
 	status = 302
 	call(true, tag(data), 502)
 	status = 429
 	call(true, tag(data), 429)
-	if calls != 4 {
+	if calls != 4 || folders != 5 {
 		t.Fatal("unexpected request count")
 	}
 }
