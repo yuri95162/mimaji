@@ -65,3 +65,4 @@
 !/compose.mail.test.yaml
 !/wrangler.test.toml
 !/main_load_test.go
+!/soak_test.go
