@@ -60,3 +60,4 @@
 !/iOS/sample.json
 !/iOS/AutoFill.entitlements
 !/iOS/simulator.sh
+!/review.test.mjs
