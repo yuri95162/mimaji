@@ -10,7 +10,7 @@ const esc = (x) =>
 const enc = new TextEncoder(),
   dec = new TextDecoder(),
   random = (n) => crypto.getRandomValues(new Uint8Array(n));
-const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const bytes = s => {const raw=atob(s),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out;};
 function b64(a) {
   a = new Uint8Array(a);
   let s = '';
@@ -121,7 +121,7 @@ function normalize(obj) {
   };
 }
 async function parseBackup(file, pass) {
-  need(file && file.size > 0 && file.size <= 20 * 1024 * 1024, '请选择 20 MB 以内的加密备份或钥集 HTML');
+  need(file && file.size > 0 && file.size <= 44 * 1024 * 1024, '请选择 44 MB 以内的加密备份或钥集 HTML');
   let s = (await file.text()).trim(),
     x;
   let match = s.match(

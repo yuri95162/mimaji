@@ -230,7 +230,7 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
           401: '设备未连接或授权已过期',
           403: '连接被拒绝',
           412: '另一台设备已修改密码库',
-          413: '密码库超过 16 MB',
+          413: '密码库超出服务器上传限制，请检查 NAS 和反向代理配置',
           429: '尝试次数过多，请一分钟后重试',
           500: '无法读取或保存，请检查数据目录与备份',
         }[res.status] || '请求失败，请稍后重试',
@@ -249,7 +249,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.1</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.2</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -325,6 +325,7 @@ function start(data, k, s, t, example = false) {
   draw();
 }
 function lock() {
+  matchingIds=[];recordPage=0;pageKey='';
   stopMail();
   requestedMailbox='';recent.clear();
   genState = null;

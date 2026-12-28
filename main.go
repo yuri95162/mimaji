@@ -60,6 +60,13 @@ var interactiveToken string
 
 const limit = 16 << 20
 
+func uploadLimit() int64 {
+	if os.Getenv("MIMAJI_LARGE_VAULT") == "1" {
+		return 40 << 20
+	}
+	return limit
+}
+
 func random() string {
 	b := make([]byte, 24)
 	rand.Read(b)
@@ -173,7 +180,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			fail(401)
 			return
 		}
-		upload, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		upload, err = io.ReadAll(http.MaxBytesReader(w, r.Body, uploadLimit()))
 		if err != nil {
 			fail(413)
 			return
@@ -325,6 +332,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		for len(old) > 10 {
 			if err := os.Remove(old[0]); err != nil {
 				log.Print("Snapshot cleanup failed; verify storage")
+				break
 			}
 			old = old[1:]
 		}
@@ -358,7 +366,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.1", s.Addr)
+	log.Println("Mimaji 1.2.2", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}

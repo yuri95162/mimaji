@@ -2234,3 +2234,5 @@ dialog header.editTop{display:flex;align-items:center;justify-content:space-betw
 .editTop h2{font-size:18px;text-align:center}
 .pickSummary{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;background:var(--panel,#f5f7fa);border-radius:16px;padding:6px 14px;z-index:1}
 .check:has([data-batch]){padding:12px 8px;margin:0;border-bottom:1px solid var(--line);cursor:pointer}
+
+.pageNav{display:flex;align-items:center;justify-content:center;gap:12px;min-height:48px;font-size:14px;font-variant-numeric:tabular-nums}

@@ -19,6 +19,9 @@ func TestRoundTrip(t *testing.T) {
 	if e := run([]string{"backup", dir, file}, pass); e != nil {
 		t.Fatal(e)
 	}
+	if err := run([]string{"verify", file}, pass); err != nil {
+		t.Fatal(err)
+	}
 	b := readFile(file)
 	if bytes.Contains(b, []byte("synthetic")) {
 		t.Fatal("cleartext")
@@ -43,6 +46,9 @@ func TestRoundTrip(t *testing.T) {
 	}
 	b[len(b)-1] ^= 1
 	writeNew(path("bad"), b)
+	if run([]string{"verify", path("bad")}, pass) == nil {
+		t.Fatal("verify invalid")
+	}
 	if run([]string{"restore", path("bad"), path("badout")}, pass) == nil {
 		t.Fatal("tamper")
 	}

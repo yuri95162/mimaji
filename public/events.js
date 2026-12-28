@@ -359,6 +359,12 @@ async function run(a, v, b) {
     case 'clearKind':
       kindFilter = '';
       return draw();
+    case 'recordPage':{
+      const next=Number(v);
+      if(!Number.isSafeInteger(next)||next<0||next*pageSize>=matchingIds.length)return;
+      recordPage=next;selected=matchingIds[next*pageSize];opened=false;
+      drawList();$('#records').scrollTop=0;return;
+    }
     case 'selectRows':
       return toggleSelect();
     case 'pickRow':
@@ -366,9 +372,9 @@ async function run(a, v, b) {
       else selectedBatch.add(v);
       return updateBulk();
     case 'toggleAll': {
-      const els = $$('#records .record');
+      const els = matchingIds;
       selectedBatch =
-        selectedBatch.size === els.length ? new Set() : new Set(els.map((n) => n.dataset.v));
+        selectedBatch.size === els.length ? new Set() : new Set(els);
       return updateBulk();
     }
     case 'saveGen':

@@ -1,4 +1,4 @@
-name: Test NAS amd64 1.2.1
+name: Test NAS amd64 1.2.2
 on:
   push:
     branches: [test/1.1.5-mobile-2.0.9]
@@ -16,17 +16,18 @@ jobs:
       - run: |
           python3 version.py
           go test -race -count=2 main.go main_test.go
+          MIMAJI_FAULT_TEST=1 go test -v -run "TestLoadReview|TestUploadCap" main.go main_test.go main_load_test.go
           go test recovery.go recovery_test.go
           node inbox.test.mjs
           node review.test.mjs
       - run: |
-          docker build --platform linux/amd64 -t mimaji-test:1.2.1 .
-          docker run -d --name review --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:uid=10001,gid=10001,mode=700 -p 127.0.0.1:17886:8080 mimaji-test:1.2.1
+          docker build --platform linux/amd64 -t mimaji-test:1.2.2 .
+          docker run -d --name review --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:uid=10001,gid=10001,mode=700 -p 127.0.0.1:17886:8080 mimaji-test:1.2.2
           curl -fsS --retry 6 --retry-connrefused http://127.0.0.1:17886/healthz | grep -x ok
           export MIMAJI_MAIL_DOMAIN=example.invalid
           docker compose -f compose.test.yaml -f compose.mail.test.yaml config --quiet
           for attempt in 1 2; do
-            docker run -d --network none --name pairtest --read-only --cap-drop ALL --tmpfs /data:uid=10001,gid=10001,mode=700 -v pairing:/run/mimaji-private -e MIMAJI_INBOX_PAIR=1 mimaji-test:1.2.1
+            docker run -d --network none --name pairtest --read-only --cap-drop ALL --tmpfs /data:uid=10001,gid=10001,mode=700 -v pairing:/run/mimaji-private -e MIMAJI_INBOX_PAIR=1 mimaji-test:1.2.2
             sleep 2
             current=$(docker logs pairtest 2>&1 | grep -oE 'Inbox verifier [a-f0-9]{64}')
             test -n "$current"
@@ -34,8 +35,8 @@ jobs:
             previous="$current"
             docker rm -f pairtest
           done
-          docker save -o mimaji-test-1.2.1-amd64.tar mimaji-test:1.2.1
+          docker save -o mimaji-test-1.2.2-amd64.tar mimaji-test:1.2.2
       - uses: actions/upload-artifact@v4
         with:
           name: mimaji-test-amd64
-          path: mimaji-test-1.2.1-amd64.tar
+          path: mimaji-test-1.2.2-amd64.tar

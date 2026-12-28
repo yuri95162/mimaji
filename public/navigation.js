@@ -127,7 +127,7 @@ function updateBulk() {
     el.querySelector('.pickDot').innerHTML = on ? I('Check', 16) : '';
   }
   $('#pickCount').textContent = '已选 ' + selectedBatch.size + ' 项';
-  $('#pickAll').textContent = selectedBatch.size === all.length ? '取消全选' : '全选';
+  $('#pickAll').textContent = selectedBatch.size === matchingIds.length ? '取消全选' : '全选';
   $$('.bulkbar button').forEach((b) => (b.disabled = !selectedBatch.size));
 }
 function bulkBar() {
@@ -192,7 +192,7 @@ function mePage() {
  <h4>安全与恢复</h4><div class="menucard">${toolPanel('risk', '安全检查', 'ShieldCheck') + toolPanel('trash', '回收站', 'Trash2')}</div>
  <h4>数据与偏好</h4><div class="menucard">${profileLink('backup', '导入与备份', 'Archive', '') + profileLink('settings', '设置', 'Settings', db.timeout + ' 分钟自动锁定')}</div>
  ${action('lock', demo ? '退出演示' : '立即锁定', 'secondary wide locknow', demo ? 'LogOut' : 'LockKeyhole')}
- <div class="edition">密码集 1.2.1 · 个人版</div>`;
+ <div class="edition">密码集 1.2.2 · 个人版</div>`;
 }
 function mobileHead() {
   const gen = mode === 'generator',

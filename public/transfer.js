@@ -138,8 +138,8 @@ function importCSV() {
 }
 
 function batchDialog() {
-  const rows =
-    mode === 'me' ? subset('all') : $$('.record').map((n) => db.rows.find((x) => x.uid === n.dataset.v));
+  const byId=new Map(db.rows.map(r=>[r.uid,r]));
+  const rows = mode === 'me' ? subset('all') : matchingIds.map(id=>byId.get(id)).filter(Boolean);
   need(rows.length, '请先选择有记录的分类');
   modal(
     '批量整理',

@@ -35,9 +35,11 @@ function nav(m, icon, title, color, count) {
   return `<button class="nav ${mode === m ? 'active' : ''}" data-a="mode" data-v="${esc(m)}"><i style="color:${color}">${I(icon, 20)}</i><span class="clip">${esc(title)}</span><small>${count}</small></button>`;
 }
 function menu() {
-  const groups = groupNames();
+  const counts=new Map();
+  for(const r of db.rows)if(!r.trash&&r.group)counts.set(r.group,(counts.get(r.group)||0)+1);
+  const groups = [...counts.keys()];
   return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, m==='mail'?'':subset(m).length)).join('')}</div>
- ${groups.length ? '<h4>我的分组</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], subset('g:' + g).length)).join('') : ''}
+ ${groups.length ? '<h4>我的分组</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], counts.get(g))).join('') : ''}
  <h4>工具</h4>${action('groupsEdit','管理分组','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
 }
 function sidebar() {
@@ -92,7 +94,10 @@ function draw() {
   if ($('.sidenav')) $('.sidenav').scrollTop = ys;
   if (mobile.matches) syncBack();
 }
+let matchingIds=[],pageKey="",recordPage=0;
+const pageSize=150;
 function drawList() {
+  matchingIds=[];
   if(mode==='mail') return;
   if (mobile.matches && ['me', 'generator'].includes(mode)) {
     $('#records').innerHTML = specialPhone();
@@ -137,6 +142,16 @@ function drawList() {
     root.classList.remove('opened');
   }
   if ($('#count')) $('#count').textContent = list.length;
+  matchingIds=list.map(r=>r.uid);
+  const nextKey=JSON.stringify([mode,q,ordering,kindFilter]);
+  if(pageKey!==nextKey){pageKey=nextKey;recordPage=0;}
+  const pages=Math.ceil(list.length/pageSize);
+  recordPage=Math.min(recordPage,Math.max(0,pages-1));
+  if(!selectedBatch&&pages>1){
+    const index=matchingIds.indexOf(selected);
+    if(index>=0)recordPage=Math.floor(index/pageSize);
+  }
+  list=list.slice(recordPage*pageSize,(recordPage+1)*pageSize);
   $('#records').innerHTML =
     mobile.matches && list.length
       ? phoneRows(list)
@@ -149,6 +164,12 @@ function drawList() {
         (mobile.matches
           ? mobileEmpty()
           : `<div class="empty">${I(q ? 'SearchX' : 'Inbox', 36)}<h3>${q ? '没有匹配的账号' : mode === 'all' ? '开始使用密码集' : mode === 'risk' ? '暂无待检查项' : '这里还没有记录'}</h3>${q ? action('clear', '清空搜索', 'quiet') : mode === 'all' ? action('add', '添加第一条密码', 'primary', 'Plus') + action('backup', '从钥集导入', 'quiet', 'FileUp') : action('mode', '全部密码', 'quiet', '', 'all')}</div>`);
+  if(pages>1){
+    const controls='<div class="row pageNav">'+(recordPage?action('recordPage','上一页','quiet','',String(recordPage-1)):'')+
+      '<span>'+ (recordPage+1)+' / '+pages+'</span>'+(recordPage+1<pages?action('recordPage','下一页','quiet','',String(recordPage+1)):'')+'</div>';
+    $('#records').insertAdjacentHTML('afterbegin',controls);
+    $('#records').insertAdjacentHTML('beforeend',controls);
+  }
   if(mode==='otp'){
     const records=$('#records');
     if(!list.length) records.replaceChildren();
@@ -285,7 +306,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.1</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.2</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
