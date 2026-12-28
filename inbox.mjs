@@ -18,7 +18,7 @@ export async function mimajiInbox(request, env) {
   const size=10;
   async function page(num,includeBody=false,latest=false){
     const r=await fetch(env.CM_API_BASE+'/public/emailList',{
-      method:'POST',redirect:'error',headers:{'content-type':'application/json',Authorization:env.CM_PUBLIC_TOKEN},
+      method:'POST',redirect:'manual',headers:{'content-type':'application/json',Authorization:env.CM_PUBLIC_TOKEN},
       body:JSON.stringify({toEmail:'%@'+domain,size:latest?1:size,num,includeBody,timeSort:latest?'desc':'asc',isDel:0})
     });
     if(!r.ok)throw Error();
