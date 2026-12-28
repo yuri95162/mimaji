@@ -601,7 +601,7 @@ open class Main:ComponentActivity(){
      if(edit!=null)Button(enabled=!busy&&edit.title()!="未命名",onClick={
     val result=JSONObject(edit.toString())
     for(k in listOf("fields","refs")){
-     val a=item.optJSONArray(k)?:continue
+     val a=edit.optJSONArray(k)?:continue
      val kept=JSONArray()
      for(i in 0 until a.length())if(a.getJSONObject(i).text("value").isNotEmpty())kept.put(a.get(i))
      result.put(k,kept)
