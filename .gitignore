@@ -47,3 +47,5 @@
 *.idsig
 *.p12
 *.jks
+!/inbox.test.mjs
+!/.github/workflows/test-115.yml

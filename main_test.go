@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -232,5 +233,116 @@ func TestInboxFeed(t *testing.T) {
 	}
 	if s.receive([]letter{{ID: 3, To: "wrong@badexample.org"}}) == nil {
 		t.Fatal("wrong domain")
+	}
+}
+
+func TestReplayPaginationAndLog(t *testing.T) {
+	cookie := testSession(t)
+	defer func() { inbox = inboxState{} }()
+	reload := func() {
+		t.Helper()
+		if err := inbox.load("example.org"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload()
+	makeMsg := func(n int64) letter {
+		return letter{ID: n, To: "private@example.org", Code: "987654", Subject: "synthetic subject", Text: "test body"}
+	}
+	add := func(ids ...int64) {
+		var a []letter
+		for _, id := range ids {
+			a = append(a, makeMsg(id))
+		}
+		if err := inbox.receive(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apiCall := func(method, path string) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/inbox"+path, nil)
+		r.Header.Set("X-Mimaji", "1")
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != 200 {
+			t.Fatalf("unexpected status %d", w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	add(1, 3, 2, 2)
+	if len(inbox.items) != 3 || inbox.cursor != 3 {
+		t.Fatal("out of order")
+	}
+	page := inbox.list(url.Values{"limit": {"2"}})
+	if page["next"] != "2" || len(page["items"].([]letter)) != 2 {
+		t.Fatal("first page")
+	}
+	add(5, 4)
+	if last := inbox.list(url.Values{"limit": {"2"}, "before": {"2"}})["items"].([]letter); len(last) != 1 || last[0].ID != 1 {
+		t.Fatal("paging shifted")
+	}
+	apiCall("POST", "/delete?id=3")
+	delta := inbox.list(url.Values{"limit": {"30"}, "since": {page["revision"].(string)}})
+	if delta["delta"] != true || len(delta["items"].([]letter)) != 2 || delta["removed"].([]int64)[0] != 3 {
+		t.Fatal("delta")
+	}
+	reload()
+	add(3, 2, 1, 4, 5)
+	if len(inbox.items) != 4 || inbox.items[3].ID != 0 {
+		t.Fatal("replay after restart")
+	}
+	if inbox.list(url.Values{"limit": {"30"}, "since": {page["revision"].(string)}})["delta"] == true {
+		t.Fatal("stale revision")
+	}
+	logs := apiCall("GET", "/log")
+	for _, v := range []string{"private", "987654", "synthetic subject", "test body", "@example"} {
+		if bytes.Contains(logs, []byte(v)) {
+			t.Fatal("sensitive log")
+		}
+	}
+	if !bytes.Contains(logs, []byte("删除成功")) || !bytes.Contains(logs, []byte("收件成功")) {
+		t.Fatal("events not persistent")
+	}
+}
+func TestLargeInboxWindow(t *testing.T) {
+	s := inboxState{epoch: "test", items: map[int64]letter{}}
+	for n := int64(10000); n > 0; n-- {
+		s.items[n] = letter{ID: n, Subject: "synthetic"}
+		s.changed(n, false)
+	}
+	first := s.list(url.Values{"limit": {"30"}})
+	if first["total"] != 10000 || first["next"] != "9971" || len(first["items"].([]letter)) != 30 {
+		t.Fatal("page limit")
+	}
+	next := s.list(url.Values{"limit": {"30"}, "since": {first["revision"].(string)}})
+	if next["delta"] != true || len(next["items"].([]letter)) != 0 {
+		t.Fatal("unchanged page")
+	}
+	b, _ := json.Marshal(next)
+	t.Logf("10000 rows: 30 initial, 0 unchanged, %d bytes", len(b))
+}
+func TestLegacyGapsStayDeleted(t *testing.T) {
+	testSession(t)
+	var s inboxState
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	if err := atomic("inbox.cursor", []byte("example.org 100")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "inbox.history")); err != nil {
+		t.Fatal(err)
+	}
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	for _, n := range []int64{99, 102, 101} {
+		if err := s.receive([]letter{{ID: n, To: "demo@example.org"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(s.items) != 2 || s.items[99].ID != 0 {
+		t.Fatal("migration floor")
 	}
 }

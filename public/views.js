@@ -63,7 +63,7 @@ function draw() {
       '</main><section id="detail"></section>'
     : `<aside>${sidebar()}</aside>
  <main class="listpane"><div class="listhead"><div class="row spaced"><button class="mob ib" data-a="menu" aria-label="分类菜单">${I('Menu', 22)}</button>
- <h1 class="clip">${esc(pageName())}</h1><span id="count"></span><div class="grow"></div>${(mode === 'trash' && subset('trash').length ? action('clearTrash', '清空', 'quiet danger', 'Trash2') : '') + privacyButton() + btn('sort', 'ArrowDownUp', '排序', 'ib sort') + btn('add', 'Plus', '新增密码', 'plus ib')}</div>
+ <h1 class="clip">${esc(pageName())}</h1><span id="count"></span><div class="grow"></div>${(mode === 'trash' && subset('trash').length ? action('clearTrash', '清空', 'quiet danger', 'Trash2') : '') + btn('sort', 'ArrowDownUp', '排序', 'ib sort') + btn('add', 'Plus', '新增密码', 'plus ib')}</div>
  <div class="search">${I('Search', 17)}<input id="query" type="search" placeholder="搜索密码、账号或网站" value="${esc(q)}" autocapitalize="off" autocomplete="off" aria-label="搜索密码"><kbd>⌘ K</kbd></div></div>
  <section id="records"></section>
  <div class="mob dock">${
@@ -170,13 +170,12 @@ function getVal(d, k) {
 function field(d, k, t, secret = false, href = '') {
   let v = getVal(d, k);
   const target = k === 'link' ? siteFor(d) : '';
-  const inferred = !v && !!target;
-  if (inferred) v = target;
+  if (target) v = target;
   if (!v || ((k.startsWith('refs') || k === 'legacyRaw') && !v.trim())) return '';
   let hidden = isHidden(),
     mask = hidden ? '••••••••••••' : esc(v);
   let openable = !hidden && !!(target || websiteUrl(href));
-  return `<div class="field"><div class="grow"><small>${esc(t)}</small><div class="value ${hidden ? 'masked' : ''} ${secret ? 'mono' : ''}">${mask}</div></div>${hidden && !inferred ? btn('reveal', 'Eye', '显示或隐藏', 'ib', k) : ''}${!inferred ? btn('copy', 'Copy', '复制' + t, 'ib', k) : ''}${openable ? btn('openSite', 'Link2', '在新标签页打开网站', 'ib', target || websiteUrl(href)) : ''}</div>`;
+  return `<div class="field"><div class="grow"><small>${esc(t)}</small><div class="value ${hidden ? 'masked' : ''} ${secret ? 'mono' : ''}">${mask}</div></div>${openable ? btn('openSite', 'Link2', '在新标签页打开网站', 'ib', target || websiteUrl(href)) : ''}${btn('copy','Copy','复制'+t,'ib',k)}</div>`;
 }
 function detail() {
   if (mobile.matches && !opened) {
@@ -285,7 +284,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.4</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.1.5</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -386,7 +385,7 @@ async function previewToken(){
   const field=$('#tokenSeed'), panel=$('#tokenPreview'), key=field.value.trim();
   try{
     if(key.length<8) throw Error();
-    const time=now(), cfg=otpConfig(key), value=await otp(key,time);
+    const time=now(), cfg=validatedOtp(key), value=await otp(key,time);
     if(!panel.isConnected || key!==field.value.trim())return;
     panel.hidden=false;
     panel.querySelector('strong').textContent=isHidden()?'••• •••':value;

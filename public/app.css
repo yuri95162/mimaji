@@ -2210,3 +2210,19 @@ dialog #notice {
 .quickToken .row{gap:8px;margin:10px 0}
 .quickToken strong{font-size:25px;letter-spacing:.045em;color:#2461d5;font-variant-numeric:tabular-nums}
 .mailItem .danger{color:#c43646;margin-left:15px}
+
+/* Keep the touch targets intact on narrow detail headers. */
+@media (max-width:405px){
+  #detail .toolbar #sync span{display:none}
+  #detail .toolbar{gap:3px;padding-inline:8px}
+  #detail .toolbar .pill{padding-inline:9px}
+}
+.formbody.maskEditor textarea{color:transparent;text-shadow:none;caret-color:var(--ink);-webkit-text-security:disc}
+.formbody.maskEditor textarea::selection{color:transparent}
+.mailItem .mailSubject{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:16px;line-height:1.45;margin:12px 0 6px;font-weight:600}
+.mailItem .mailMeta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
+.mailItem .mailMeta span{min-width:0;max-width:100%}
+.mailItem .mailSender{margin:0 0 6px;font-size:13px;opacity:.75}
+.mailItem .mailMeta time{font-size:12px;opacity:.75}
+#mailMore:not([hidden]){display:block;margin:12px auto;padding:12px 26px}
+#mailMore[hidden]{display:none}

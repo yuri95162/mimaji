@@ -222,11 +222,12 @@ function otpConfig(src) {
     digits = 6;
   if (/^otpauth:\/\//i.test(s)) {
     let u = new URL(s);
-    if (u.hostname !== 'totp') throw Error();
+    if (u.host.toLowerCase() !== 'totp' || u.username || u.password) throw Error();
     s = u.searchParams.get('secret') || '';
     algo = (u.searchParams.get('algorithm') || algo).toUpperCase().replace('-', '');
-    digits = Number(u.searchParams.get('digits') || 6);
-    period = Number(u.searchParams.get('period') || 30);
+    for(const k of ['digits','period']) if(u.searchParams.has(k) && !/^[0-9]+$/.test(u.searchParams.get(k)))throw Error();
+    digits = Number(u.searchParams.get('digits') ?? 6);
+    period = Number(u.searchParams.get('period') ?? 30);
   }
   if (
     !['SHA1', 'SHA256', 'SHA512'].includes(algo) ||
@@ -252,6 +253,22 @@ function otpConfig(src) {
   }
   if (out.length < 1 || [1, 3, 6].includes(s.length % 8)) throw Error();
   return { secret: new Uint8Array(out), hash: algo.replace('SHA', 'SHA-'), digits, period };
+}
+function validatedOtp(src){
+  const cfg=otpConfig(src);
+  if(cfg.secret.length<5)throw Error('请输入有效的 Base32 密钥或 otpauth:// 链接');
+  return cfg;
+}
+function existingToken(src,skip=''){
+  const a=validatedOtp(src);
+  return db.rows.find(row=>{
+    if(row.trash||row.uid===skip||!row.totp)return false;
+    try{
+      const b=otpConfig(row.totp);
+      return a.period===b.period && a.digits===b.digits && a.hash===b.hash &&
+        a.secret.length===b.secret.length && a.secret.every((v,i)=>b.secret[i]===v);
+    }catch{return false;}
+  });
 }
 async function otp(src, time = now()) {
   let c = otpConfig(src),

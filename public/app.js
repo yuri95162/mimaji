@@ -34,8 +34,16 @@ function logEvent(type, result = '成功') {
   eventLog = eventLog.slice(0, 300);
   try { localStorage.setItem('mimaji-event-log', JSON.stringify(eventLog)); } catch {}
 }
-function showEventLog() {
-  modal('操作及登录日志', eventLog.length ? eventLog.map(x => info(esc(new Date(x.time).toLocaleString('zh-CN')) + ' · ' + esc(x.type) + ' · ' + esc(x.result))).join('') : info('暂时没有日志记录。日志只保存事件、时间和结果。'), action('close', '关闭', 'secondary') + action('clearLog', '清空日志', 'danger'));
+async function showEventLog() {
+  const device=eventLog.map(x=>info(new Date(x.time).toLocaleString('zh-CN')+' · '+x.type+' · '+x.result)).join('');
+  modal('活动日志','<h3>NAS 收件 · 北京时间</h3><div id="archiveLog">正在加载…</div><h3>本机操作及登录</h3>'+
+    (device||info('暂无记录')),action('close','关闭','secondary')+action('clearLog','清空本机日志','danger'));
+  const list=$('#archiveLog');
+  if(demo){list.textContent='演示库不连接收件服务';return;}
+  try{
+    const lines=await (await request('inbox/log')).json();
+    if(list.isConnected)list.innerHTML=lines.map(x=>info(String(x))).join('')||info('暂无收件日志');
+  }catch{list.textContent='暂时无法读取，请检查连接及 NAS 版本';}
 }
 const I = (name, size = 19) =>
   `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[name] || icons.KeyRound}</svg>`;
@@ -234,7 +242,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.4</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.1.5</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -478,7 +486,7 @@ function drawInbox(){
   $('#records').innerHTML='<div id="inboxPage" data-hidden="'+isHidden()+'">'+
     '<div class="mailCompose"><div class="row mailTop">'+I('Envelope',21)+'<strong class="grow clip">全部收件地址</strong>'+
     btn('refreshMail','RefreshCw','刷新邮件','ib')+'</div><p id="mailStatus" role="status"></p></div>'+
-    '<h2>收件箱</h2><div id="mailResult"></div></div>';
+    '<h2>收件箱</h2><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
   queryMail();
 }
 function queryMail(address="") {
@@ -489,13 +497,25 @@ function queryMail(address="") {
   const status = $('#mailStatus'), result = $('#mailResult');
   result.replaceChildren();
   status.textContent = '正在查询…';
-  let rows = [], signature = '';
+  const more=$('#mailMore');
+  more.hidden=true;
+  let rows=[],revision='',next='',lastSuccess='',delay=5000,busyMail=false;
+  panel.more=()=>{if(next&&!busyMail)poll(true)};
+  panel.refresh=()=>{if(!busyMail)poll(false)};
   const hint = text => {status.textContent = text;};
-  async function fetchMail(id) {
+  async function fetchMail(id,append=false) {
     const path=address ? 'mailcode'+(id==null?'':'/detail')+'?e='+encodeURIComponent(address)+(id==null?'':'&id='+encodeURIComponent(id)) :
-      id==null?'inbox':'inbox/detail?id='+encodeURIComponent(id);
-    const response=await request(path,'GET',undefined,{},panel.controller.signal);
-    const data = await response.json();
+      id==null?'inbox?limit=30&'+(append?'before='+encodeURIComponent(next):'since='+encodeURIComponent(revision)):'inbox/detail?id='+encodeURIComponent(id);
+    const controller=new AbortController(),cancel=()=>controller.abort();
+    const timeout=setTimeout(cancel,18000);
+    panel.controller.signal.addEventListener('abort',cancel,{once:true});
+    let data;
+    try{
+      data=await (await request(path,'GET',undefined,{},controller.signal)).json();
+    }finally{
+      clearTimeout(timeout);
+      panel.controller.signal.removeEventListener('abort',cancel);
+    }
     if (!data || data.ok === false) throw Error('邮件服务不可用');
     return data;
   }
@@ -522,38 +542,60 @@ function queryMail(address="") {
   };
   function render(m,i) {
     const code=String(m.code??'').trim(), hidden=isHidden();
-    const meta=[m.subject,'收件人  '+(m.to||address),m.from || m.sender,m.date || m.time].filter(Boolean);
+    const meta='<div class="mailSubject">'+esc(m.subject||'无主题')+'</div>'+
+      '<div class="mailSender clip">'+esc(m.from||m.sender||'')+'</div>'+
+      '<div class="mailMeta"><span>'+esc(m.to||address)+'</span><time>'+esc(m.date||m.time||'')+'</time></div>';
     return '<article class="mailItem card"><div class="row"><div class="grow">'+
       (code ? '<strong class="mono">'+(hidden?'••••••':esc(code))+'</strong>':'未识别到验证码')+
       '</div>'+(code?action('copyMail','复制','secondary','Copy',String(i)):'')+'</div>'+
-      (hidden?'':meta.map(x=>info(String(x))).join('')+
+      (hidden?'':meta+
        (m.id!=null?action('mailDetail','查看详情','quiet','',String(i))+'<div class="mailBody" hidden></div>'+(address?'':action('deleteMail','删除邮件','quiet danger','Trash2',String(m.id))):''))+'</article>';
   }
-  async function poll() {
+  async function poll(append=false) {
+    clearTimeout(panel.timer);
+    if(panel!==currentMail||busyMail)return;
+    busyMail=true;
+    more.disabled=true;
     try {
-      const data = await fetchMail();
-      if (panel !== currentMail || panel.paused) return;
-      const items = data.items || data.mails;
-      if (!Array.isArray(items)) throw Error('邮件列表格式异常');
-      const next = JSON.stringify(items);
-      if (next !== signature) {
-        signature = next;
-        rows = items.filter(Boolean);
-        result.innerHTML = rows.length?rows.map(render).join(''):emptyInbox(true);
-      }
+      const data=await fetchMail(null,append);
+      if(panel!==currentMail)return;
+      const items=data.items||data.mails;
+      if(!Array.isArray(items))throw Error('邮件列表格式异常');
+      delay=5000;
       if(!address&&!data.configured){
         hint('全域收件尚未接通，仍可临时查收单个邮箱。');
         result.innerHTML='<div class="mailCompose">'+input('singleAddress','临时查收','','邮箱前缀或完整地址',isHidden()?'password':'text')+action('singleLookup','查询','primary wide')+'</div>';
+        more.hidden=true;
         return;
       }
+      const removed=new Set(data.removed||[]);
+      if(append||data.delta){
+        if(items.length||removed.size){
+          const merged=new Map(rows.map(m=>[m.id,m]));
+          for(const m of items)merged.set(m.id,m);
+          for(const id of removed)merged.delete(id);
+          rows=[...merged.values()].sort((a,b)=>b.id-a.id);
+          result.innerHTML=rows.length?rows.map(render).join(''):emptyInbox(true);
+        }
+      }else if(!result.childElementCount || revision!==data.revision || JSON.stringify(rows)!==JSON.stringify(items)){
+        rows=items.filter(Boolean);
+        result.innerHTML=rows.length?rows.map(render).join(''):emptyInbox(true);
+      }
+      if(!append)revision=data.revision||'';
+      if(append||!data.delta)next=data.next||'';
+      more.hidden=!next;
       if(address)$('#inboxPage .mailTop strong').textContent=isHidden()?'••••••':address;
-      if(data.offline)hint('同步中断，显示已保存邮件');else hint((rows.length?'共 '+rows.length+' 封':'暂无邮件')+' · 每 5 秒刷新');
-      panel.timer = setTimeout(poll,5000);
+      if(data.lastSuccess||!data.offline)lastSuccess=new Date(data.lastSuccess?data.lastSuccess*1000:Date.now()).toLocaleTimeString('zh-CN',{hour12:false});
+      hint((data.offline?'NAS 收件中断 · 自动重试':'共 '+(data.total??rows.length)+' 封')+(lastSuccess?' · 上次更新 '+lastSuccess:''));
+      panel.timer=setTimeout(poll,5000);
     } catch(e) {
-      if (panel !== currentMail || panel.paused) return;
-      clearTimeout(panel.deadline);
-      hint(({400:'请检查取码邮箱和域名',503:'请先在 NAS 配置取码域名',502:'无法连接邮件服务'})[e.status] || e.message);
-    }
+      if(panel!==currentMail)return;
+      if([400,401,403].includes(e.status)){hint(e.status===400?'请检查取码邮箱和域名':e.message);return;}
+      const wait=e.status===429?60000:delay;
+      hint('连接中断 · '+wait/1000+' 秒后重试'+(lastSuccess?' · 上次更新 '+lastSuccess:''));
+      panel.timer=setTimeout(()=>poll(append),wait);
+      delay=Math.min(60000,wait*2);
+    } finally{busyMail=false;more.disabled=false;}
   }
   poll();
 }

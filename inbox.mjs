@@ -16,18 +16,42 @@ export async function mimajiInbox(request, env) {
   if(!/^[a-z0-9.-]+$/.test(domain)||!String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(s=>s.trim()).includes(domain))return fail(403);
   if(!await checkRate(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429);
   const size=10;
-  async function page(num,includeBody=false,latest=false){
+  async function page(num,includeBody=false,latest=false,scan=false){
     const r=await fetch(env.CM_API_BASE+'/public/emailList',{
       method:'POST',redirect:'manual',headers:{'content-type':'application/json',Authorization:env.CM_PUBLIC_TOKEN},
-      body:JSON.stringify({toEmail:'%@'+domain,size:latest?1:size,num,includeBody,timeSort:latest?'desc':'asc',isDel:0})
+      body:JSON.stringify({toEmail:'%@'+domain,size:latest?1:size,num,includeBody,timeSort:(latest||scan)?'desc':'asc',isDel:0})
     });
     if(!r.ok)throw Error();
     const obj=await r.json();
     if(obj.code!==200||!Array.isArray(obj.data))throw Error();
-    for(const m of obj.data)if(!Number.isSafeInteger(Number(m.emailId))||!String(m.toEmail).toLowerCase().endsWith('@'+domain))throw Error();
+    for(const m of obj.data)if(Number(m.emailId)<=0||!Number.isSafeInteger(Number(m.emailId))||!String(m.toEmail).toLowerCase().endsWith('@'+domain))throw Error();
     return obj.data;
   }
   try{
+    const clip=(v,n)=>String(v??'').slice(0,n);
+    const render=rows=>rows.map(m=>({
+      id:Number(m.emailId),to:String(m.toEmail),from:clip([m.sendEmail,m.sendName].filter(Boolean).join(' · '),512),
+      subject:clip(m.subject,1024),date:clip(m.createTime,64),code:clip(extractCode(m),64),
+      text:clip(m.text||stripTags(m.content||''),48000)
+    }));
+    // New NAS builds recheck the newest page plus a rotating historical
+    // window. Page order can shift, so compare the whole ID set, never max ID.
+    const scan=Number(request.headers.get('X-Inbox-Scan'));
+    if(scan){
+      if(!Number.isSafeInteger(scan)||scan<2||scan>1000000)return fail(400);
+      async function windowAt(num,known){
+        let rows=await page(num,false,false,true);
+        const ids=()=>rows.map(m=>String(m.emailId)).join(',');
+        const changed=rows.length>0 && ids()!==known;
+        if(changed)rows=await page(num,true,false,true);
+        return {key:ids(),full:rows.length===size,items:changed?render(rows):[]};
+      }
+      const head=await windowAt(1,request.headers.get('X-Inbox-Head'));
+      const window=head.full ? await windowAt(scan,request.headers.get('X-Inbox-Page')) : {items:[],key:'',full:false};
+      const items=Array.from(new Map([...head.items,...window.items].map(m=>[m.id,m])).values());
+      return Response.json({ok:true,items,head:head.key,window:window.key,more:window.full},{headers});
+    }
+    // Retain the previous contract for older NAS binaries.
     const latest=await page(1,false,true);
     if(!latest.length||Number(latest[0].emailId)<=after)return Response.json({ok:true,items:[]},{headers});
     // Find the first ascending page with an unseen ID, even if upstream deletions shifted pages.
@@ -38,12 +62,7 @@ export async function mimajiInbox(request, env) {
       while(hi-lo>1){const mid=Math.floor((lo+hi)/2);if(await past(mid))lo=mid;else hi=mid}
     }
     const rows=await page(hi,true);
-    const clip=(v,n)=>String(v??'').slice(0,n);
-    const items=rows.filter(m=>Number(m.emailId)>after).map(m=>({
-      id:Number(m.emailId),to:String(m.toEmail),from:clip([m.sendEmail,m.sendName].filter(Boolean).join(' · '),512),
-      subject:clip(m.subject,1024),date:clip(m.createTime,64),code:clip(extractCode(m),64),
-      text:clip(m.text||stripTags(m.content||''),48000)
-    }));
+    const items=render(rows.filter(m=>Number(m.emailId)>after));
     return Response.json({ok:true,items},{headers});
   }catch{return fail(502)}
 }

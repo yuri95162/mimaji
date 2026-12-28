@@ -5,6 +5,15 @@ function custom(f = { name: '', value: '', secret: true }) {
   let n = ++customIndex;
   return `<div class="custom"><div class="row">${input('fn' + n, '字段名称', f.name)}${btn('remove', 'Trash2', '移除字段', 'ib danger')}</div><label class="input"><span>内容</span><textarea class="${f.secret ? 'obscured' : ''}" rows="2" spellcheck="false">${esc(f.value)}</textarea></label><label class="check"><input type="checkbox" ${f.secret ? 'checked' : ''}>遮挡此字段</label></div>`;
 }
+function maskEditor(){
+  const hide=isHidden();
+  for(const id of ['user','pass','totp','link','mailBoxInput','name','tags']){
+    const el=sheet.querySelector('#'+id);
+    if(el)el.type=hide?'password':'text';
+  }
+  sheet.querySelector('.formbody').classList.toggle('maskEditor',hide);
+  sheet.querySelector('.privacy-toggle').outerHTML=privacyButton();
+}
 function edit(d = empty(), isNew = false) {
   if (mobile.matches && isNew && tabCode(mode) === 'home' && kindFilter && !d.platform)
     d.kind = kindFilter;
@@ -101,12 +110,9 @@ function edit(d = empty(), isNew = false) {
         need(url, '请输入网址或 IP:端口，地址中不能包含账号密码');
         r.link = url;
       }
-      if (r.totp && r.totp !== d.totp)
-        try {
-          otpConfig(r.totp);
-        } catch {
-          throw Error('动态验证码密钥格式不正确');
-        }
+      if (r.totp && (isNew || r.totp !== d.totp)) {
+        need(!existingToken(r.totp,r.uid),'此口令已保存，请在验证码页查看');
+      }
       r.fields = $$('.custom')
         .map((n) => ({
           name: n.querySelector('input').value.trim(),
@@ -157,6 +163,9 @@ function edit(d = empty(), isNew = false) {
     },
   );
   editorSource = { d, isNew };
+  sheet.querySelectorAll('[data-a=see]').forEach(el=>el.remove());
+  sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
+  maskEditor();
   chooseBrand();
   $('#newGroupWrap').hidden = $('#groupChoice').value !== '__new_group__';
   sheet.querySelector('.formbody').oninput = () => (dirty = true);
@@ -234,19 +243,20 @@ async function run(a, v, b) {
       const totp=val('tokenSeed').trim(),platform=val('tokenTitle').trim();
       if(!platform)return toast('请填写记录名称');
       if($('#tokenPreview').hidden||totp.length<8)return toast('请先查询动态口令');
-      otpConfig(totp);
-      if(db.rows.some(x=>!x.trash&&x.totp===totp))return toast('此密钥已保存');
+      const match=existingToken(totp);
+      if(match){q='';selected=match.uid;opened=true;draw();return toast('此口令已保存，已打开已有记录');}
       const row={...empty(),totp,platform,changed:now()};
       return commit({...db,rows:[row,...db.rows]},'动态口令已保存',()=>{selected=row.uid;q='';});
     }
     case 'singleLookup':if(val('singleAddress').trim())return queryMail(val('singleAddress').trim());return;
-    case 'refreshMail':return queryMail();
+    case 'refreshMail':return currentMail?.refresh();
+    case 'moreMail':return currentMail?.more();
     case 'mailCode':return go('mail');
     case 'deleteMail':{
       if(!confirm('从 NAS 删除这封邮件？所有设备都将同步移除。'))return;
       const panel=currentMail;
       await request('inbox/delete?id='+encodeURIComponent(v),'POST');
-      if(panel===currentMail){queryMail();toast('已删除邮件');}
+      if(panel===currentMail){panel?.refresh();toast('已删除邮件');}
       return;
     }
     case 'copyMail': return currentMail?.copy(v);
@@ -400,7 +410,10 @@ async function run(a, v, b) {
       return go(v);
     case 'togglePrivacy':
       maskOverride=!isHidden();
+      if(sheet.open&&editorSource){maskEditor();draw();return;}
+      const seed=$('#tokenSeed')?.value, title=$('#tokenTitle')?.value, preview=$('#tokenPreview')?.hidden===false;
       dismiss(true);draw();
+      if(seed&&$('#tokenSeed')){$('#tokenSeed').value=seed;$('#tokenTitle').value=title||'';if(preview)await previewToken();}
       return toast(isHidden()?'本次已隐藏详情':'本次已显示详情');
     case 'types':
       return modal(
@@ -467,7 +480,7 @@ async function run(a, v, b) {
       dirty = true;
       return;
     case 'copy':
-      return copy(getVal(d, v), token, d);
+      return copy(v==='link' ? siteFor(d)||d.link : getVal(d,v),token,d);
     case 'openSite': {
       const site = websiteUrl(v);
       if (!site) return toast('网站地址无效');
@@ -477,26 +490,6 @@ async function run(a, v, b) {
     }
     case 'code':
       return copy(await otp(d.totp), token, d);
-    case 'reveal': {
-      let n = b.closest('.field').querySelector('.value');
-      if (!n.classList.contains('masked')) {
-        n.textContent = '••••••••••••';
-        n.classList.add('masked');
-        b.innerHTML = I('Eye');
-        return;
-      }
-      n.textContent = getVal(d, v);
-      n.classList.remove('masked');
-      b.innerHTML = I('EyeOff');
-      setTimeout(() => {
-        if (n.isConnected) {
-          n.textContent = '••••••••••••';
-          n.classList.add('masked');
-          b.innerHTML = I('Eye');
-        }
-      }, 15000);
-      return;
-    }
     case 'more':
       return modal(
         '更多操作',

@@ -187,7 +187,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(401)
 		return
 	}
-	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" {
+	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/log" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" {
 		locked = false
 		mu.Unlock()
 		serveInbox(w, r)
@@ -288,7 +288,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.1.4", s.Addr)
+	log.Println("Mimaji 1.1.5", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -371,7 +371,28 @@ type letter struct {
 	Code    string `json:"code"`
 	Text    string `json:"text,omitempty"`
 }
+type archiveHistory struct {
+	Root string
+	// Legacy versions did not record deletion IDs. Never auto-restore old gaps.
+	Floor   int64
+	Deleted map[int64]bool
+}
+type change struct {
+	rev int64
+	id  int64
+}
 type inboxState struct {
+	history             archiveHistory
+	ids                 []int64
+	epoch               string
+	revision            int64
+	changes             []change
+	events              []string
+	lastSuccess         int64
+	consecutiveFailures int
+	scan                int
+	known               map[int]string
+
 	sync.Mutex
 	key     cipher.AEAD
 	root    string
@@ -398,6 +419,19 @@ func (s *inboxState) read(id int64) (letter, error) {
 }
 func (s *inboxState) load(root string) error {
 	s.root = root
+	s.epoch = random()
+	s.revision = 0
+	s.ids = nil
+	s.changes = nil
+	s.scan = 2
+	s.known = map[int]string{}
+	s.lastSuccess = 0
+	s.events = []string{}
+	if raw, e := os.ReadFile(filepath.Join(dir, "inbox.events")); e == nil {
+		if err := json.Unmarshal(raw, &s.events); err != nil {
+			s.events = []string{}
+		}
+	}
 	s.items = map[int64]letter{}
 	s.cursor = 0
 	s.offline = true
@@ -429,6 +463,15 @@ func (s *inboxState) load(root string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	history, err := os.ReadFile(filepath.Join(dir, "inbox.history"))
+	if os.IsNotExist(err) {
+		s.history = archiveHistory{root, s.cursor, map[int64]bool{}}
+		if err = s.saveHistory(); err != nil {
+			return err
+		}
+	} else if err != nil || json.Unmarshal(history, &s.history) != nil || s.history.Root != root || s.history.Deleted == nil {
+		return fmt.Errorf("invalid inbox history")
+	}
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -438,20 +481,115 @@ func (s *inboxState) load(root string) error {
 		if _, err := fmt.Sscanf(f.Name(), "inbox-%d.bin", &id); err != nil || s.filename(id) != f.Name() {
 			continue
 		}
+		if s.history.Deleted[id] {
+			continue
+		}
 		m, err := s.read(id)
 		if err != nil || m.ID != id {
 			return fmt.Errorf("inbox integrity error")
 		}
 		m.Text = ""
 		s.items[id] = m
+		s.ids = append(s.ids, id)
 	}
+	sort.Slice(s.ids, func(i, j int) bool { return s.ids[i] > s.ids[j] })
 	return nil
+}
+func (s *inboxState) saveHistory() error {
+	b, e := json.Marshal(s.history)
+	if e != nil {
+		return e
+	}
+	return atomic("inbox.history", b)
+}
+
+// The journal stores only fixed labels, timestamps and aggregate counts.
+func (s *inboxState) record(label string, n int) {
+	line := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05") + "  " + label + " · " + strconv.Itoa(n)
+	s.events = append([]string{line}, s.events...)
+	if len(s.events) > 150 {
+		s.events = s.events[:150]
+	}
+	b, _ := json.Marshal(s.events)
+	if atomic("inbox.events", b) != nil {
+		log.Print("Inbox journal unavailable")
+	}
+}
+func (s *inboxState) changed(id int64, deleted bool) {
+	i := sort.Search(len(s.ids), func(i int) bool { return s.ids[i] <= id })
+	found := i < len(s.ids) && s.ids[i] == id
+	if deleted && found {
+		s.ids = append(s.ids[:i], s.ids[i+1:]...)
+	}
+	if !deleted && !found {
+		s.ids = append(s.ids, 0)
+		copy(s.ids[i+1:], s.ids[i:])
+		s.ids[i] = id
+	}
+	s.revision++
+	s.changes = append(s.changes, change{s.revision, id})
+	if len(s.changes) > 128 {
+		s.changes = s.changes[1:]
+	}
+}
+func (s *inboxState) list(q url.Values) map[string]any {
+	// Older native builds expect the full list when no limit is supplied.
+	limit := len(s.ids)
+	if q.Has("limit") {
+		limit, _ = strconv.Atoi(q.Get("limit"))
+		if limit < 1 || limit > 30 {
+			limit = 30
+		}
+	}
+	items := []letter{}
+	removed := []int64{}
+	next := ""
+	prefix := s.epoch + "-"
+	old, err := strconv.ParseInt(strings.TrimPrefix(q.Get("since"), prefix), 10, 64)
+	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+	delta := before == 0 && err == nil && strings.HasPrefix(q.Get("since"), prefix) && old >= 0 && old <= s.revision && s.revision-old <= int64(len(s.changes)) && s.revision-old <= int64(limit)
+	if delta {
+		seen := map[int64]bool{}
+		for _, c := range s.changes {
+			if c.rev <= old || seen[c.id] {
+				continue
+			}
+			seen[c.id] = true
+			if item, ok := s.items[c.id]; ok {
+				items = append(items, item)
+			} else {
+				removed = append(removed, c.id)
+			}
+		}
+	} else {
+		start := 0
+		if before > 0 {
+			start = sort.Search(len(s.ids), func(i int) bool { return s.ids[i] < before })
+		}
+		end := min(start+limit, len(s.ids))
+		for _, id := range s.ids[start:end] {
+			items = append(items, s.items[id])
+		}
+		if end < len(s.ids) && end > start {
+			next = strconv.FormatInt(s.ids[end-1], 10)
+		}
+	}
+	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(s.ids), "lastSuccess": s.lastSuccess}
 }
 func (s *inboxState) receive(batch []letter) error {
 	s.Lock()
 	defer s.Unlock()
+	start := s.revision
+	defer func() {
+		if n := s.revision - start; n > 0 {
+			s.record("收件成功", int(n))
+		}
+	}()
 	for _, m := range batch {
-		if m.ID <= s.cursor {
+		if m.ID <= 0 || m.ID > 9007199254740991 {
+			return fmt.Errorf("invalid message id")
+		}
+		if _, exists := s.items[m.ID]; exists || m.ID <= s.history.Floor || s.history.Deleted[m.ID] {
 			continue
 		}
 		_, domain, ok := strings.Cut(strings.ToLower(m.To), "@")
@@ -468,10 +606,13 @@ func (s *inboxState) receive(batch []letter) error {
 		if err = atomic(name, s.key.Seal(nonce, nonce, data, []byte(s.root+name))); err != nil {
 			return err
 		}
-		if err = atomic("inbox.cursor", []byte(fmt.Sprintf("%s %d", s.root, m.ID))); err != nil {
-			return err
+		if m.ID > s.cursor {
+			if err = atomic("inbox.cursor", []byte(fmt.Sprintf("%s %d", s.root, m.ID))); err != nil {
+				return err
+			}
+			s.cursor = m.ID
 		}
-		s.cursor = m.ID
+		s.changed(m.ID, false)
 		m.Text = ""
 		s.items[m.ID] = m
 	}
@@ -483,6 +624,9 @@ func (s *inboxState) syncMail(token string) bool {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Inbox-Scan", strconv.Itoa(s.scan))
+	req.Header.Set("X-Inbox-Head", s.known[1])
+	req.Header.Set("X-Inbox-Page", s.known[s.scan])
 	resp, err := mailClient.Do(req)
 	if err != nil {
 		return false
@@ -493,13 +637,26 @@ func (s *inboxState) syncMail(token string) bool {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	var page struct {
-		OK    bool
-		Items []letter
+		OK     bool
+		Items  []letter
+		Head   string
+		Window string
+		More   bool
 	}
 	if err != nil || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
 		return false
 	}
-	return s.receive(page.Items) == nil
+	if s.receive(page.Items) != nil {
+		return false
+	}
+	s.known[1] = page.Head
+	s.known[s.scan] = page.Window
+	if page.More && s.scan < 1000000 {
+		s.scan++
+	} else {
+		s.scan = 2
+	}
+	return true
 }
 
 // Seed once in a dedicated Docker volume. Only the verifier is logged for pairing.
@@ -551,10 +708,26 @@ func startInbox() {
 	}
 	go func() {
 		for {
-			prev := inbox.cursor
+			inbox.Lock()
+			prev := inbox.revision
+			inbox.Unlock()
 			ok := inbox.syncMail(token)
 			inbox.Lock()
-			if ok && (inbox.offline || prev != inbox.cursor) {
+			if ok {
+				now := time.Now().Unix()
+				if inbox.offline || inbox.lastSuccess/3600 != now/3600 {
+					inbox.record("同步正常 · 当前归档", len(inbox.items))
+				}
+				inbox.lastSuccess = now
+				inbox.consecutiveFailures = 0
+			} else {
+				inbox.consecutiveFailures++
+				n := inbox.consecutiveFailures
+				if n == 1 || n%10 == 0 {
+					inbox.record("同步异常 · 连续失败", n)
+				}
+			}
+			if ok && (inbox.offline || prev != inbox.revision) {
 				log.Printf("Inbox sync OK, archived %d", len(inbox.items))
 			}
 			if !ok && !inbox.offline {
@@ -574,34 +747,49 @@ func serveInbox(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	s := &inbox
-	s.Lock()
-	defer s.Unlock()
 	enc := json.NewEncoder(w)
 	del := r.URL.Path == "/api/inbox/delete"
 	if (del && r.Method != "POST") || (!del && r.Method != "GET") {
 		w.WriteHeader(405)
 		return
 	}
-	if r.URL.Path == "/api/inbox" {
-		list := []letter{}
-		for _, m := range s.items {
-			list = append(list, m)
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i].ID > list[j].ID })
-		enc.Encode(map[string]any{"ok": true, "items": list, "configured": s.key != nil, "offline": s.offline})
+	if r.URL.Path == "/api/inbox/log" {
+		s.Lock()
+		logCopy := append([]string{}, s.events...)
+		s.Unlock()
+		enc.Encode(logCopy)
 		return
 	}
+	if r.URL.Path == "/api/inbox" {
+		s.Lock()
+		data := s.list(r.URL.Query())
+		s.Unlock()
+		enc.Encode(data)
+		return
+	}
+	s.Lock()
+	defer s.Unlock()
 	id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 	if _, ok := s.items[id]; !ok || err != nil || s.key == nil {
 		w.WriteHeader(404)
 		return
 	}
 	if del {
-		if id > s.cursor || os.Remove(filepath.Join(dir, s.filename(id))) != nil {
+		// Persist the deletion before unlinking so a crash cannot re-import it.
+		s.history.Deleted[id] = true
+		if s.saveHistory() != nil {
+			delete(s.history.Deleted, id)
+			s.record("删除失败", 1)
 			w.WriteHeader(500)
 			return
 		}
 		delete(s.items, id)
+		s.changed(id, true)
+		if err := os.Remove(filepath.Join(dir, s.filename(id))); err != nil && !os.IsNotExist(err) {
+			s.record("已移除 · 文件清理失败", 1)
+		} else {
+			s.record("删除成功", 1)
+		}
 		enc.Encode(map[string]bool{"ok": true})
 		return
 	}

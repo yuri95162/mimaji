@@ -173,13 +173,13 @@ function identify(r) {
   return aliases.get(fold(name)) || aliases.get(fold(name.split(/[\s·#(（\-_/|｜【]+/)[0])) || '';
 }
 function websiteUrl(value) {
-  const raw = String(value || '').trim();
+  const raw = String(value || '').normalize('NFKC').trim();
   if (!raw) return '';
   if (/^(?:javascript|data|file|ftp|mailto|tel|blob):/i.test(raw)) return '';
   const explicit = /^https?:\/\//i.test(raw);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !explicit) return '';
   const localHost =
-    /^(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d+)?(?:[/?#]|$)/i.test(raw);
+    /^(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?::\d+)?(?:[/?#]|$)/i.test(raw);
   const candidate = raw.startsWith('//')
     ? 'https:' + raw
     : explicit
@@ -188,7 +188,8 @@ function websiteUrl(value) {
   try {
     const url = new URL(candidate);
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return '';
-    return url.href;
+    if(/[\s\\]/.test(raw)||url.port==='0')return '';
+    return /^https?:\/\/[^/?#]+$/i.test(candidate) ? url.origin : url.href;
   } catch {
     return '';
   }
