@@ -58,7 +58,7 @@ private fun JSONObject.text(k:String)=if(isNull(k)) "" else optString(k)
 private fun JSONObject.title()=text("platform").ifBlank{text("name").ifBlank{text("user").ifBlank{"未命名"}}}
 private fun JSONObject.rows()=getJSONArray("rows").let{a->List(a.length()){a.getJSONObject(it)}}
 private fun JSONObject.displayTitle(show:Boolean):String{
- if(show)return title()
+ if(show)return listOf(text("platform"),text("name")).filter{it.isNotBlank()}.distinct().joinToString(" · ").ifEmpty{title()}
  return text("platform").takeUnless{it.isBlank()||it==text("user")||'@' in it}?:text("kind").ifBlank{"账号"}
 }
 private fun site(raw:String):Uri?=runCatching{
@@ -498,7 +498,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.0.9",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.0",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -537,7 +537,7 @@ open class Main:ComponentActivity(){
    }){Text("继续编辑")}
   },dismissButton={TextButton(onClick={pending=null;promptDraft=false}){Text("丢弃")}})
   fun back(){when{edit!=null->{pending=null;editing=null};selected!=""->selected="";page!=""->page="";query!=""->query="";else->tab=0}}
-  BackHandler(edit!=null||selected!=""||tab!=0||query!=""){if(!busy)back()}
+  BackHandler(page.isNotEmpty()||edit!=null||selected!=""||tab!=0||query!=""){if(!busy)back()}
   LaunchedEffect(tab,selected){if(tab==1||selected!="")while(true){tick=System.currentTimeMillis();delay(1000)}}
   val activeIcon=listOf("KeyRound","Timer","Dices","Settings")
   val focus=androidx.compose.ui.platform.LocalFocusManager.current
@@ -595,6 +595,7 @@ open class Main:ComponentActivity(){
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(current!=null&&edit==null)Round("Pencil","编辑",enabled=!readOnly&&!busy){editTag=tag;editing=JSONObject(current.toString())}
      if(tab==0&&!inner){
+      TextButton(onClick={page="批量整理"},enabled=!busy&&!readOnly,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(42.dp)){Text("选择")}
       Round("ArrowUpDown",if(alphabetical)"恢复原顺序" else "按名称排序"){alphabetical=!alphabetical;message=if(alphabetical)"已按名称排序" else "已恢复原顺序"}
       if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
      }
@@ -618,6 +619,8 @@ open class Main:ComponentActivity(){
        if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
       }
      }
+     page=="批量整理"->Organizer(all,groups){filter="全部";query="";page=""}
+     page=="坚果云备份"->Nutstore()
      page=="安全检查"->Review(all)
      tab==3->Profile(all.count{it.optLong("trash")==0L},all.count{it.optLong("trash")>0L}){page=it}
      else->{
@@ -711,7 +714,7 @@ open class Main:ComponentActivity(){
             Text(r.displayTitle(revealed),Modifier.weight(1f,false),fontSize=17.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
             if(r.optBoolean("fav"))Icon(Icons.Default.Star,"收藏",Modifier.size(16.dp),tint=Color(0xffffab28))
            }
-           val sub=listOf("user","name","group","kind").map{r.text(it)}.firstOrNull{it.isNotEmpty()&&it!=r.title()}
+           val sub=listOf("user","group","kind").map{r.text(it)}.firstOrNull{it.isNotEmpty()&&it!=r.title()}
            if(sub!=null)Text(if(revealed)sub else listOf(r.text("group"),"••••••").filter{it.isNotBlank()}.joinToString("  ·  "),fontSize=14.sp,lineHeight=19.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
           }
           if(tab!=1&&r.text("pass").isNotEmpty())IconButton(onClick={copy(r.text("pass"))}){Glyph("Copy",19,subdued,"复制密码")}
@@ -961,6 +964,91 @@ open class Main:ComponentActivity(){
    }
   }
  }
+ @Composable private fun Organizer(rows:List<JSONObject>,groups:List<String>,done:()->Unit){
+  val base=remember{tag}
+  var picked by remember{mutableStateOf(setOf<String>())}
+  var group by remember{mutableStateOf<String?>(null)}
+  var target by remember{mutableStateOf("")}
+  var search by remember{mutableStateOf("")}
+  var confirm by remember{mutableStateOf(false)}
+  val visible=rows.filter{it.optLong("trash")==0L&&(group==null||it.text("group")==group)&&(it.title().contains(search,true)||it.text("name").contains(search,true)||it.text("user").contains(search,true))}
+  fun applyBatch(op:String){
+   if(base!=tag){message="记录已变更，请返回重新选择";return}
+   val ids=picked
+   updateVault({obj->obj.rows().filter{it.text("uid") in ids}.forEach{r->
+    when(op){
+     "group"->r.put("group",target.trim())
+     "trash"->r.put("trash",System.currentTimeMillis())
+     else->r.put("fav",op=="fav")
+    }
+    r.put("changed",System.currentTimeMillis())
+   }},done)
+  }
+  if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("移入回收站 "+picked.size+" 条记录？")},confirmButton={TextButton(onClick={confirm=false;applyBatch("trash")}){Text("移入回收站")}},dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
+  LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
+   item{
+    Input("搜索平台、名称或账号",search){search=it;picked=emptySet()}
+    Row(Modifier.horizontalScroll(rememberScrollState())){
+     (listOf<String?>(null,"")+groups).forEach{g->
+      TextButton(onClick={group=g;picked=emptySet()}){Text(g?.ifEmpty{"未分组"}?:"全部",color=if(group==g)accent else subdued)}
+     }
+    }
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("已选 "+picked.size+" / "+visible.size,Modifier.weight(1f))
+     TextButton(onClick={picked=if(picked.size==visible.size)emptySet() else visible.map{it.text("uid")}.toSet()}){Text(if(picked.isEmpty()||picked.size!=visible.size)"全选" else "取消全选")}
+    }
+    Input("目标分组 · 留空移出分组",target){target=it}
+    Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{g->TextButton(onClick={target=g}){Text(g)}}}
+    Text("整组改名时，请先选择分组并全选，再移到新分组。",fontSize=13.sp,color=subdued)
+    Row(Modifier.horizontalScroll(rememberScrollState())){
+     listOf("group" to (if(target.isBlank())"移出分组" else "移动分组"),"fav" to "收藏","unfav" to "取消收藏","trash" to "回收站").forEach{(op,label)->
+      TextButton(enabled=picked.isNotEmpty()&&!busy&&!readOnly,onClick={if(op=="trash")confirm=true else applyBatch(op)}){Text(label)}
+     }
+    }
+   }
+   itemsIndexed(visible,key={_,r->r.text("uid")}){_,r->
+    val id=r.text("uid")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(surfaceColor).clickable(enabled=!busy){picked=if(id in picked)picked-id else picked+id}.padding(13.dp),verticalAlignment=Alignment.CenterVertically){
+     Checkbox(id in picked,null)
+     Text(r.displayTitle(revealed),Modifier.padding(start=12.dp))
+    }
+   }
+  }
+ }
+ @Composable private fun Nutstore(){
+  var account by remember{mutableStateOf("")}
+  var secret by remember{mutableStateOf("")}
+  var status by remember{mutableStateOf("")}
+  var sending by remember{mutableStateOf(false)}
+  val scope=rememberCoroutineScope()
+  Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+   Text("将已保存的加密密码库备份到坚果云根目录。每次新建文件，不保存应用密码。",color=subdued)
+   Input("坚果云账号",account){account=it}
+   Input("第三方应用密码",secret,true){secret=it}
+   Button(modifier=Modifier.fillMaxWidth(),enabled=!sending&&account.isNotBlank()&&':' !in account&&secret.isNotEmpty()&&box!=null,onClick={
+    val content=box.toString().toByteArray()
+    val auth=android.util.Base64.encodeToString((account.trim()+":"+secret).toByteArray(),android.util.Base64.NO_WRAP)
+    val name="Mimaji-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().take(8)+".json"
+    secret="";status="";sending=true
+    scope.launch{
+     try{
+      val code=withContext(Dispatchers.IO){
+       val c=URL("https://dav.jianguoyun.com/dav/"+name).openConnection() as HttpsURLConnection
+       try{
+        c.requestMethod="PUT";c.doOutput=true;c.instanceFollowRedirects=false;c.useCaches=false;c.readTimeout=45000;c.connectTimeout=12000
+        c.setRequestProperty("Authorization","Basic "+auth);c.setRequestProperty("If-None-Match","*");c.setRequestProperty("Content-Type","application/json")
+        c.outputStream.use{it.write(content)}
+        c.responseCode
+       }finally{c.disconnect()}
+      }
+      check(code in listOf(200,201,204))
+      status="已备份 "+name;event("坚果云备份成功")
+     }catch(e:CancellationException){throw e}catch(e:Exception){status="上传失败，请检查网络、账号及应用密码"}finally{sending=false}
+    }
+   }){Text(if(sending)"上传中…" else "备份加密密码库")}
+   Text(status)
+  }
+ }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
   var timeout by remember{mutableStateOf(false)}
   var log by remember{mutableStateOf(false)}
@@ -1022,6 +1110,7 @@ open class Main:ComponentActivity(){
    }
    Panel{
     Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
+    DividerLine(60);Option("Server","坚果云备份",0xff347ef6){open("坚果云备份")}
     DividerLine(60);Option("Archive","导出加密备份",0xff5557cf){
      if(busy)message="正在同步，请稍后重试" else{
       exportBytes=box!!.toString().toByteArray()
@@ -1033,7 +1122,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.0.9",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.0",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){
@@ -1057,6 +1146,7 @@ open class Main:ComponentActivity(){
     }
    }
    if(r.text("totp")!=""||mailbox(r).isNotBlank())Panel{Otp(r,tick)}
+   if(r.text("legacyRaw").isNotBlank())Panel{Value("原始说明",r.text("legacyRaw"),true)}
    for(k in listOf("fields","refs","history")){
     val a=r.optJSONArray(k)?:continue
     if(a.length()>0)Panel{for(i in 0 until a.length()){val f=a.optJSONObject(i)?:continue;Value(f.text("name"),f.text("value"),true)}}
@@ -1073,7 +1163,11 @@ open class Main:ComponentActivity(){
  }
  private val fields=mapOf("platform" to "平台","user" to "账号","pass" to "密码","link" to "网址","name" to "名称","group" to "分组","totp" to "验证码密钥","tags" to "标签","note" to "备注")
  @Composable private fun Editor(r:JSONObject,groups:List<String>){
-  var item by remember(r){mutableStateOf(r)}
+  var item by remember(r.text("uid")){mutableStateOf(JSONObject(r.toString()))}
+  fun change(k:String,value:Any){
+   item=JSONObject(item.toString()).put(k,value)
+   checkpoint(item)
+  }
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=15.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Mark(item,62)}
    for(list in listOf(fields.entries.take(4),fields.entries.drop(4))){
@@ -1081,9 +1175,9 @@ open class Main:ComponentActivity(){
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
-      Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){if(!busy){item=JSONObject(item.toString()).put(k,it);checkpoint(item)}}
+      Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}
       if(k=="pass")TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
-      if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){groups.forEach{g->TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,g);checkpoint(item)}){Text(g)}}}
+      if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={change("group","")}){Text("移出分组")};groups.forEach{g->TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,g);checkpoint(item)}){Text(g)}}}
      }
     }
    }
@@ -1096,7 +1190,35 @@ open class Main:ComponentActivity(){
      item=JSONObject(item.toString()).put("fields",next);checkpoint(item)
     }
    }}
-   Button(enabled=!busy&&item.title()!="未命名",onClick={save(item,editTag)},modifier=Modifier.fillMaxWidth().height(52.dp)){Text("保存修改")}
+   Input("原始说明",item.text("legacyRaw"),!revealed){change("legacyRaw",it)}
+   for(k in listOf("fields","refs")){
+    val a=item.optJSONArray(k)?:JSONArray()
+    Text(if(k=="fields")"自定义字段" else "关联信息",color=subdued)
+    for(i in 0 until a.length()){
+     val field=a.getJSONObject(i)
+     if(k=="fields"&&field.text("name")=="取码邮箱")continue
+     fun modify(prop:String,value:String){
+      val current=JSONArray(item.getJSONArray(k).toString())
+      current.getJSONObject(i).put(prop,value);change(k,current)
+     }
+     androidx.compose.runtime.key(k,i){Panel{
+      Input("字段名称",field.text("name")){modify("name",it)}
+      Input("字段内容",field.text("value"),!revealed){modify("value",it)}
+      TextButton(onClick={val list=JSONArray(a.toString());list.remove(i);change(k,list)}){Text("删除字段",color=MaterialTheme.colorScheme.error)}
+     }}
+    }
+    TextButton(onClick={change(k,JSONArray(a.toString()).put(JSONObject().put("secret",true)))}){Text("添加字段")}
+   }
+   Button(enabled=!busy&&item.title()!="未命名",onClick={
+    val result=JSONObject(item.toString())
+    for(k in listOf("fields","refs")){
+     val a=item.optJSONArray(k)?:continue
+     val kept=JSONArray()
+     for(i in 0 until a.length())if(a.getJSONObject(i).text("value").isNotEmpty())kept.put(a.get(i))
+     result.put(k,kept)
+    }
+    save(result,editTag)
+   },modifier=Modifier.fillMaxWidth().height(52.dp)){Text("保存修改")}
   }
  }
 }

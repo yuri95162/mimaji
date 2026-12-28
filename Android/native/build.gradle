@@ -10,8 +10,8 @@ android {
   applicationId 'cn.mimaji.personal'
   minSdk 29
   targetSdk 35
-  versionCode 20009
-  versionName '2.0.9'
+  versionCode 20100
+  versionName '2.1.0'
  }
  sourceSets.main.res.srcDirs = ['../res']
  buildFeatures { compose true }
