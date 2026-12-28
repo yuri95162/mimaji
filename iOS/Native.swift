@@ -18,6 +18,7 @@ struct VaultExport:FileDocument {
 extension Dictionary where Key==String, Value==Any {
  func str(_ k:String)->String{self[k] as? String ?? ""}
  var title:String{[str("platform"),str("name"),str("user"),"未命名"].first{!$0.isEmpty}!}
+ var caption:String{let n=str("name");return n.isEmpty || n==title ? title:title+" · "+n}
  var safeTitle:String{
   let label=str("platform")
   return label.isEmpty || label==str("user") || label.contains("@") ? (str("kind").isEmpty ? "账号":str("kind")):label
@@ -204,6 +205,8 @@ struct NativeLibrary:View {
  @State private var draft:Draft?
  @State private var purge=false
  @State private var logs=false
+ @State private var organize=false
+ @State private var dav=false
  @State private var diagnostics=false
  @State private var exporting=false
  @State private var export:VaultExport?
@@ -243,10 +246,11 @@ struct NativeLibrary:View {
  var eye:some View{PrivacyControl()}
  func header(_ name:String)->some View{
   HStack(spacing:5){
-   if tab==0{Jewel(size:37).padding(.trailing,4)}
+   
    Text(name).font(.system(size:30,weight:.bold)).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.7)
    Spacer(minLength:2)
    if tab==0{
+    Button{organize=true}label:{Image(systemName:"checklist").frame(width:40,height:44)}.accessibilityLabel("批量整理").disabled(!v.online || v.busy)
     Button{sort.toggle();v.message=sort ? "已按名称排序":"已恢复原顺序"}label:{
      Image(systemName:"arrow.up.arrow.down").font(.system(size:17,weight:.medium)).foregroundColor(sort ? blue:muted).frame(width:44,height:44)
     }.accessibilityLabel(sort ? "恢复原顺序":"按名称排序")
@@ -264,10 +268,10 @@ struct NativeLibrary:View {
      Mark(row:r)
      VStack(alignment:.leading,spacing:4){
       HStack(spacing:5){
-       Text(v.shown ? r.title:r.safeTitle).font(.system(size:17,weight:.semibold)).lineLimit(1)
+       Text(v.shown ? r.caption:r.safeTitle).font(.system(size:17,weight:.semibold)).lineLimit(1)
        if r["fav"] as? Bool==true{Image(systemName:"star.fill").font(.caption2).foregroundColor(.orange)}
       }
-      let sub=[r.str("user"),r.str("name"),r.str("group"),r.str("kind")].first{!$0.isEmpty && $0 != r.title} ?? ""
+      let sub=[r.str("user"),r.str("group"),r.str("kind")].first{!$0.isEmpty && $0 != r.title} ?? ""
       if !sub.isEmpty{
        HStack(spacing:6){
         if !v.shown && !r.str("group").isEmpty{Text(r.str("group"));Text("·")}
@@ -314,7 +318,7 @@ struct NativeLibrary:View {
    ScrollView{
     VStack(spacing:18){
      Mark(row:r,size:72)
-     Text(v.shown ? r.title:r.safeTitle).font(.title2.bold()).multilineTextAlignment(.center)
+     Text(v.shown ? r.caption:r.safeTitle).font(.title2.bold()).multilineTextAlignment(.center)
      HStack(spacing:14){
       Button{var a=r;a["fav"]=r["fav"] as? Bool != true;a["changed"]=stamp();v.write(a,tag){}}label:{Image(systemName:r["fav"] as? Bool==true ? "star.fill":"star").foregroundColor(.orange).frame(width:46,height:46).panel(24)}.disabled(!v.online)
       
@@ -338,6 +342,7 @@ struct NativeLibrary:View {
      }.panel()
      if !r.str("totp").isEmpty{CodeTile(row:r,copy:copy).padding().panel()}
      if !r.mailbox.isEmpty{MailButton(address:r.mailbox).padding().panel()}
+     if !r.str("legacyRaw").isEmpty{field("原始说明",r.str("legacyRaw"),true).panel()}
      ForEach(["fields","refs","history"],id:\.self){key in
       let extra=r[key] as? [Row] ?? []
       if !extra.isEmpty{
@@ -520,6 +525,12 @@ struct NativeLibrary:View {
      if let box=v.snapshot?.box{export=VaultExport(box);exporting=true}
     }label:{option("square.and.arrow.up",.indigo,"导出加密备份")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
+    Button{dav=true}label:{option("cloud",blue,"坚果云备份","加密副本")}.disabled(v.busy || v.snapshot==nil)
+    Divider().padding(.leading,44)
+    Button{
+     if let box=v.snapshot?.box{export=VaultExport(box);exporting=true;v.message="请在位置中选择 iCloud 云盘"}
+    }label:{option("icloud",blue,"备份至 iCloud 云盘","选择位置")}.disabled(v.busy || v.snapshot==nil)
+    Divider().padding(.leading,44)
     Button{bin=true}label:{option("trash",.gray,"回收站","\(v.entries.filter{$0.deleted}.count)")}
     Divider().padding(.leading,44)
     Button{logs=true}label:{option("list.bullet.rectangle",.teal,"活动日志","本机与收件")}
@@ -527,7 +538,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.0.9").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.0").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -584,6 +595,8 @@ struct NativeLibrary:View {
    Button("永久删除回收站全部记录",role:.destructive){clearTrash()}
    Button("取消",role:.cancel){}
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
+  .sheet(isPresented:$organize){OrganizePanel(){filter="全部";query=""}}
+  .sheet(isPresented:$dav){CloudPanel()}
   .sheet(isPresented:$logs){ActivityPanel()}
   .onAppear{showDraft=v.resumeDraft() != nil}
   .alert("恢复未保存的编辑？",isPresented:$showDraft){
@@ -663,7 +676,7 @@ struct RecycleBin:View{
      HStack{
       Mark(row:r)
       VStack(alignment:.leading){
-       Text(v.shown ? r.title:r.safeTitle)
+       Text(v.shown ? r.caption:r.safeTitle)
        Text(v.shown ? r.str("user"):"••••••").font(.caption).foregroundColor(muted)
       }
       Spacer()
@@ -693,7 +706,7 @@ struct SecurityReview:View{
    HStack{
     Mark(row:r,size:36)
     VStack(alignment:.leading){
-     Text(v.shown ? r.title:r.safeTitle).foregroundColor(.primary)
+     Text(v.shown ? r.caption:r.safeTitle).foregroundColor(.primary)
      Text(v.shown ? r.str("user"):"••••••").font(.caption).foregroundColor(muted)
     }
     Spacer();Image(systemName:"pencil")
@@ -719,6 +732,41 @@ struct SecurityReview:View{
   }
  }
 }
+struct RelatedEditor:View {
+ @EnvironmentObject var v:Vault
+ @Binding var d:Draft
+ func list(_ k:String)->[Row]{d.row[k] as? [Row] ?? []}
+ func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)}
+ func binding(_ k:String,_ i:Int,_ field:String)->Binding<String>{
+  Binding(get:{let a=list(k);return a.indices.contains(i) ? a[i].str(field):""},set:{newValue in
+   var a=list(k);guard a.indices.contains(i) else{return}
+   a[i][field]=newValue;store(k,a)
+  })
+ }
+ var body:some View{
+  Section("原始说明"){
+   let b=Binding<String>(get:{d.row.str("legacyRaw")},set:{d.row["legacyRaw"]=$0;v.checkpoint(d.row,tag:d.tag)})
+   if v.shown{TextField("未填写",text:b,axis:.vertical)}else{SecureField("未填写",text:b)}
+  }
+  ForEach(["fields","refs"],id:\.self){k in
+   Section(k=="fields" ? "自定义字段":"关联信息"){
+    ForEach(list(k).indices,id:\.self){i in
+     if k != "fields" || list(k)[i].str("name") != "取码邮箱"{
+      VStack(alignment:.leading){
+       HStack{
+        TextField("字段名称",text:binding(k,i,"name"))
+        Button(role:.destructive){var a=list(k);if a.indices.contains(i){a.remove(at:i);store(k,a)}}label:{Image(systemName:"minus.circle")}.buttonStyle(.borderless)
+       }
+       if v.shown{TextField("字段内容",text:binding(k,i,"value"),axis:.vertical)}
+       else{SecureField("字段内容",text:binding(k,i,"value"))}
+      }
+     }
+    }
+    Button("添加字段"){store(k,list(k)+[["name":"","value":"","secret":true]])}
+   }
+  }
+ }
+}
 struct Editor:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
@@ -731,7 +779,7 @@ struct Editor:View{
      let text=Binding<String>(get:{d.row.str(k)},set:{d.row[k]=$0;v.lastAction=Date();v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(names[k]!).font(.caption).foregroundStyle(.secondary)
       if k != "platform" && !v.shown{SecureField("未填写",text:text)}
-      else{TextField("未填写",text:text,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()}
+      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
     Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
@@ -748,17 +796,21 @@ struct Editor:View{
      VStack(alignment:.leading,spacing:4){
       Text(names[k]!).font(.caption).foregroundColor(muted)
       if k != "group" && !v.shown{SecureField("未填写",text:text)}
-      else{TextField("未填写",text:text,axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()}
+      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(.none).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
-    Menu("选择已有分组"){ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
+    Menu("选择已有分组"){Button("移出分组"){d.row["group"]="";v.checkpoint(d.row,tag:d.tag)};ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
     }
+    RelatedEditor(d:$d)
     if !v.message.isEmpty{Text(v.message).foregroundColor(.red)}
     if !v.online{Button("重新连接"){v.perform{try await v.load()}}}
    }.disabled(v.busy).scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
     ToolbarItem(placement:.cancellationAction){Button("取消"){v.pending=nil;close()}.disabled(v.busy)}
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
+     for k in ["fields","refs"]{
+      row[k]=(row[k] as? [Row] ?? []).filter{!$0.str("value").isEmpty}
+     }
      if !row.str("totp").isEmpty && row.str("totp") != (v.entries.first{$0.identity==row.identity}?.str("totp") ?? ""){
       guard let config=CodeView.config(row.str("totp")),config.bytes.count>=5 else{v.message="请输入有效的 Base32 密钥或 otpauth:// 链接";return}
       if v.entries.contains(where:{!$0.deleted && $0.identity != row.identity && CodeView.config($0.str("totp"))==config}){v.message="此口令已保存，请在验证码页查看";return}
@@ -1012,6 +1064,113 @@ struct MailPanel:View{
      bodyText=["text","body","content","html"].map{mail.str($0)}.first{!$0.isEmpty} ?? "无正文"
     }catch{if !Task.isCancelled{bodyText=error.localizedDescription}}
    }
+  }
+ }
+}
+
+struct OrganizePanel:View {
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var dismiss
+ let done:()->Void
+ @State private var ids=Set<String>()
+ @State private var source:String?
+ @State private var dest=""
+ @State private var search=""
+ @State private var confirm=false
+ @State private var base=""
+ var active:[Row]{v.entries.filter{!$0.deleted}}
+ var groups:[String]{Array(Set(active.map{$0.str("group")}.filter{!$0.isEmpty})).sorted()}
+ var visible:[Row]{active.filter{r in
+  (source==nil || r.str("group")==source) && (search.isEmpty || r.caption.localizedCaseInsensitiveContains(search) || r.str("user").localizedCaseInsensitiveContains(search))
+ }}
+ func apply(_ op:String){
+  guard var obj=v.data,!ids.isEmpty else{return}
+  var entries=v.entries
+  for j in entries.indices where ids.contains(entries[j].identity) && !entries[j].deleted{
+   if op=="group"{entries[j]["group"]=dest.trimmingCharacters(in:.whitespacesAndNewlines)}
+   else if op=="trash"{entries[j]["trash"]=stamp()}
+   else{entries[j]["fav"]=op=="fav"}
+   entries[j]["changed"]=stamp()
+  }
+  obj["rows"]=entries
+  v.perform{try await v.save(obj,base:base);done();dismiss()}
+ }
+ var body:some View{
+  NavigationStack{
+   List{
+    Section{
+     Menu(source == "" ? "未分组":(source ?? "全部分组")){
+      Button("全部分组"){source=nil;ids=[]}
+      Button("未分组"){source="";ids=[]}
+      ForEach(groups,id:\.self){g in Button(g){source=g;ids=[]}}
+     }
+     TextField("搜索平台、名称或账号",text:$search).onChange(of:search){_ in ids=[]}
+     Button("全选当前结果 · \(visible.count)"){ids=Set(visible.map{$0.identity})}
+    }
+    Section{
+     HStack{
+      TextField("新分组名称",text:$dest)
+      Menu("已有分组"){ForEach(groups,id:\.self){g in Button(g){dest=g}}}
+     }
+     Button(dest.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "移出分组":"移动到「"+dest+"」"){apply("group")}
+     Menu("更多操作"){
+      Button("收藏"){apply("fav")}
+      Button("取消收藏"){apply("unfav")}
+      Button("移入回收站",role:.destructive){confirm=true}
+     }
+    }header:{Text("已选 \(ids.count) 条")}footer:{Text("整组改名时，选择来源分组并全选，再移到新分组。")}.disabled(ids.isEmpty)
+    if !v.message.isEmpty{Text(v.message).foregroundStyle(.secondary)}
+    ForEach(visible,id:\.identity){r in
+     Button{if !ids.insert(r.identity).inserted{ids.remove(r.identity)}}label:{
+      Label(v.shown ? r.caption:r.safeTitle,systemImage:ids.contains(r.identity) ? "checkmark.circle.fill":"circle")
+     }
+    }
+   }.navigationTitle("批量整理").navigationBarTitleDisplayMode(.inline)
+    .toolbar{Button("关闭"){dismiss()}}.disabled(v.busy)
+    .onAppear{base=v.snapshot?.tag ?? ""}
+    .confirmationDialog("移入回收站 \(ids.count) 条记录？",isPresented:$confirm,titleVisibility:.visible){Button("移入回收站",role:.destructive){apply("trash")}}
+  }
+ }
+}
+struct CloudPanel:View {
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var dismiss
+ @State private var account=""
+ @State private var secret=""
+ @State private var status=""
+ @State private var sending=false
+ var body:some View{
+  NavigationStack{
+   Form{
+    Section("坚果云 WebDAV"){
+     TextField("坚果云账号",text:$account).textInputAutocapitalization(.never).autocorrectionDisabled()
+     SecureField("第三方应用密码",text:$secret)
+    }
+    Section{
+     Button(sending ? "正在上传…":"备份加密密码库"){sending=true}
+      .disabled(sending || account.isEmpty || account.contains(":") || secret.isEmpty)
+     Text(status).font(.footnote)
+    }footer:{Text("只上传已保存的加密密码库至坚果云根目录，每次新建文件。应用密码不会保存。")}
+   }.navigationTitle("坚果云备份").navigationBarTitleDisplayMode(.inline)
+    .toolbar{Button("关闭"){dismiss()}}
+    .task(id:sending){
+     guard sending else{return}
+     defer{sending=false;secret=""}
+     let name="Mimaji-"+String(stamp())+"-"+String(UUID().uuidString.prefix(8))+".json"
+     let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+     defer{session.invalidateAndCancel()}
+     do{
+      guard let box=v.snapshot?.box else{throw Issue("无快照")}
+      var req=URLRequest(url:URL(string:"https://dav.jianguoyun.com/dav/"+name)!,timeoutInterval:45)
+      req.httpMethod="PUT"
+      req.setValue("Basic "+Data((account+":"+secret).utf8).base64EncodedString(),forHTTPHeaderField:"Authorization")
+      req.setValue("*",forHTTPHeaderField:"If-None-Match")
+      req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+      let (_,res)=try await session.upload(for:req,from:JSONEncoder().encode(box))
+      guard let http=res as? HTTPURLResponse,[200,201,204].contains(http.statusCode) else{throw Issue("上传失败")}
+      status="已备份 "+name;v.event("坚果云备份成功")
+     }catch{status="上传失败，请检查网络、账号及应用密码"}
+    }
   }
  }
 }
