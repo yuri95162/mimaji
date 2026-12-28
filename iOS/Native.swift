@@ -538,7 +538,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.1").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.2").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -808,6 +808,9 @@ struct Editor:View{
     ToolbarItem(placement:.cancellationAction){Button("取消"){v.pending=nil;close()}.disabled(v.busy)}
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
+     let group=row.str("group").trimmingCharacters(in:.whitespacesAndNewlines)
+     if ["全部","收藏","回收站"].contains(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="该名称已用于系统分类，请换个分组名";return}
+     row["group"]=group
      for k in ["fields","refs"]{
       row[k]=(row[k] as? [Row] ?? []).filter{!$0.str("value").isEmpty}
      }
@@ -1169,23 +1172,33 @@ struct CloudPanel:View {
  @State private var secret=""
  @State private var status=""
  @State private var sending=false
+ @State private var remember=true
+ @State private var saved=false
  var body:some View{
   NavigationStack{
    Form{
     Section("坚果云 WebDAV"){
      TextField("坚果云账号",text:$account).textInputAutocapitalization(.never).autocorrectionDisabled()
      SecureField("第三方应用密码",text:$secret)
-    }
+     Toggle("在本机记住账号和应用密码",isOn:$remember)
+     if saved{Button("清除本机凭据",role:.destructive){
+      if v.davClear(){saved=false;account="";secret="";remember=false;status="已清除"}else{status="清除失败，请重试"}
+     }}
+    }.disabled(sending)
     Section{
      Button(sending ? "正在上传…":"备份加密密码库"){sending=true}
       .disabled(sending || account.isEmpty || account.contains(":") || secret.isEmpty)
      Text(status).font(.footnote)
-    }footer:{Text("只上传已保存的加密密码库至坚果云 Mimaji 文件夹，每次新建文件。应用密码不会保存。")}
+    }footer:{Text("只上传已保存的加密密码库至坚果云 Mimaji 文件夹，每次新建文件。备份成功后按选择保存到本机钥匙串。")}
    }.navigationTitle("坚果云备份").navigationBarTitleDisplayMode(.inline)
     .toolbar{Button("关闭"){dismiss()}}
+    .onAppear{
+     let a=v.davRead()
+     if a.count==4{account=a[2];secret=a[3];saved=true}
+    }
     .task(id:sending){
      guard sending else{return}
-     defer{sending=false;secret=""}
+     defer{sending=false}
      status="正在连接坚果云…"
      let name="Mimaji-"+String(stamp())+"-"+String(UUID().uuidString.prefix(8))+".json"
      let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
@@ -1209,7 +1222,11 @@ struct CloudPanel:View {
       let (_,res)=try await session.upload(for:req,from:JSONEncoder().encode(box))
       let result=(res as? HTTPURLResponse)?.statusCode ?? 0
       guard [200,201,204].contains(result) else{status=davError(result,"上传");return}
-      status="已备份 "+name;v.event("坚果云备份成功")
+      try Task.checkCancellation()
+      let ok=remember ? v.davSave(user,password,box.salt):v.davClear()
+      if ok{saved=remember}
+      if !remember{secret=""}
+      status=ok ? "已备份 "+name:"备份成功，本机凭据更新失败";v.event("坚果云备份成功")
      }catch{status="坚果云连接失败 · "+error.localizedDescription}
     }
   }

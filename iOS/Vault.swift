@@ -102,7 +102,29 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  var sessionID=UUID()
  var open:Bool{data != nil}
  func lock(){shown=false;sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
+ private var davQuery:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"cn.mimaji.dav.v1",kSecAttrAccount as String:"local"]}
+ func davRead()->[String]{
+  guard open,let salt=snapshot?.box.salt else{return []}
+  var q=davQuery
+  q[kSecReturnData as String]=true
+  var value:CFTypeRef?
+  guard SecItemCopyMatching(q as CFDictionary,&value)==errSecSuccess,let bytes=value as? Data,
+   let a=try? JSONDecoder().decode([String].self,from:bytes),a.count==4,a[0]==host,a[1]==salt.base64EncodedString() else{return []}
+  return a
+ }
+ func davClear()->Bool{
+  let status=SecItemDelete(davQuery as CFDictionary)
+  return status==errSecSuccess || status==errSecItemNotFound
+ }
+ func davSave(_ user:String,_ password:String,_ salt:Data)->Bool{
+  guard open,snapshot?.box.salt==salt,let bytes=try? JSONEncoder().encode([host,salt.base64EncodedString(),user,password]) else{return false}
+  let values:[String:Any]=[kSecValueData as String:bytes,kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+  let result=SecItemUpdate(davQuery as CFDictionary,values as CFDictionary)
+  if result==errSecItemNotFound{return SecItemAdd(davQuery.merging(values){_,b in b} as CFDictionary,nil)==errSecSuccess}
+  return result==errSecSuccess
+ }
  func reset(){
+  _=davClear()
   stopSharing()
   pending=nil;events=[];lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
   try? FileManager.default.removeItem(at:Snapshot.file)
