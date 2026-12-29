@@ -306,7 +306,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.2</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.3</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -335,7 +335,7 @@ function backups() {
       option('import', '导入加密文件', 'FileUp') +
       option('csv', '导入 CSV 表格', 'FileText') +
       option('export', '下载加密备份', 'FileDown') +
-      (demo?'':option('nutstore','坚果云备份','Cloud')) +
+      (demo?'':option('dailyReport','自动备份与记录','Archive')+option('nutstore','坚果云备份','Cloud')) +
       info(
         demo
           ? '演示环境不读取私人文件。连接 NAS 后可使用导入和备份。'

@@ -1,0 +1,11 @@
+services:
+  mimaji:
+    environment:
+      MIMAJI_AUTO_DAV: "1"
+    volumes:
+      - type: bind
+        source: ${MIMAJI_DAV_FILE:?Set a private credentials file outside this project}
+        target: /run/secrets/mimaji-dav.json
+        read_only: true
+        bind:
+          create_host_path: false

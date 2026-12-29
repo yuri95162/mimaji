@@ -68,3 +68,6 @@
 !/soak_test.go
 !/storage_test.go
 !/.github/workflows/storage.yml
+!/compose.dav.test.yaml
+!/RecoveryUI.cs
+!/build-recovery.ps1

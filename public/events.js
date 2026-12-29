@@ -436,6 +436,16 @@ async function run(a, v, b) {
       $('#davKeep').checked=false;
       b.hidden=true;
       return toast('已清除本机凭据');
+    case 'dailyReport':{
+      if(demo||!key)return;
+      const report=await (await request('backups')).json();
+      if(token!==epoch||!db)return;
+      return modal('自动备份与记录',
+        info(esc(report.summary))+
+        info('NAS 每 15 分钟检查一次变更，每个目标每 24 小时最多成功一次。保留最近 30 份本地加密库，不自动删除云端文件。启用方式见测试包。')+
+        (report.events.length?report.events.map(e=>'<div class="card" style="padding:12px;overflow-wrap:anywhere"><small>'+esc(new Date(e.at).toLocaleString())+'</small><br>'+esc(e.message)+'</div>').join(''):info('还没有自动备份记录。')),
+        action('close','完成'));
+    }
     case 'nutstore':{
       if(demo||!key)return;
       const storage='mimaji.dav.v1',aad=enc.encode('mimaji.dav.v1|'+location.origin+'|'+salt);

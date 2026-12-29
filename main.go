@@ -72,7 +72,8 @@ func random() string {
 	rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
-func atomic(name string, b []byte) error {
+func atomic(name string, b []byte) error { return atomicAt(dir, name, b) }
+func atomicAt(dir, name string, b []byte) error {
 	f, e := os.CreateTemp(dir, ".write-")
 	if e != nil {
 		return e
@@ -244,6 +245,21 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(401)
 		return
 	}
+	if r.URL.Path == "/api/backups" {
+		if r.Method != "GET" {
+			fail(405)
+			return
+		}
+		locked = false
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "private, no-store")
+		backupReport.RLock()
+		status := backupReport.status
+		backupReport.RUnlock()
+		json.NewEncoder(w).Encode(status)
+		return
+	}
 	// Optional second credential. It is stored inside the encrypted vault, never in the session.
 	if strings.HasPrefix(r.URL.Path, "/api/inbox") || strings.HasPrefix(r.URL.Path, "/api/mailcode") {
 		if expected := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256")); expected != "" {
@@ -345,6 +361,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 func main() {
 	initStore()
 	startInbox()
+	go scheduleBackups()
 	root, _ := fs.Sub(files, "public")
 	static := http.FileServer(http.FS(root))
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -366,7 +383,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.2", s.Addr)
+	log.Println("Mimaji 1.2.3", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -937,37 +954,8 @@ func sendBackup(w http.ResponseWriter, r *http.Request, current []byte) {
 		w.WriteHeader(400)
 		return
 	}
-	name := "Mimaji-" + time.Now().UTC().Format("20060102-150405") + "-" + random()[:10] + ".json"
-	ctx, cancel := context.WithTimeout(r.Context(), 32*time.Second)
-	defer cancel()
-	const folder = "https://dav.jianguoyun.com/dav/Mimaji/"
-	for _, method := range []string{"MKCOL", "PUT"} {
-		path := folder
-		var payload io.Reader
-		if method == "PUT" {
-			path += name
-			payload = bytes.NewReader(current)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, path, payload)
-		if err != nil {
-			w.WriteHeader(500)
-			return
-		}
-		req.SetBasicAuth(cred.Account, cred.Secret)
-		if method == "PUT" {
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("If-None-Match", "*")
-		}
-		res, err := backupHTTP.Do(req)
-		if err != nil {
-			w.WriteHeader(502)
-			return
-		}
-		res.Body.Close()
-		code := res.StatusCode
-		if code == 200 || code == 201 || code == 204 || (method == "MKCOL" && code == 405) {
-			continue
-		}
+	name, method, code := uploadBackup(r.Context(), current, cred.Account, cred.Secret)
+	if code != 0 {
 		w.Header().Set("X-Backup-Stage", method)
 		w.Header().Set("X-Backup-Status", strconv.Itoa(code))
 		switch code {
@@ -982,4 +970,184 @@ func sendBackup(w http.ResponseWriter, r *http.Request, current []byte) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"name": name})
+}
+
+func uploadBackup(parent context.Context, current []byte, account, secret string) (string, string, int) {
+	name := "Mimaji-" + time.Now().UTC().Format("20060102-150405") + "-" + random()[:10] + ".json"
+	ctx, cancel := context.WithTimeout(parent, 32*time.Second)
+	defer cancel()
+	const folder = "https://dav.jianguoyun.com/dav/Mimaji/"
+	for _, method := range []string{"MKCOL", "PUT"} {
+		path := folder
+		var payload io.Reader
+		if method == "PUT" {
+			path += name
+			payload = bytes.NewReader(current)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, path, payload)
+		if err != nil {
+			return "", method, 500
+		}
+		req.SetBasicAuth(account, secret)
+		if method == "PUT" {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("If-None-Match", "*")
+		}
+		res, err := backupHTTP.Do(req)
+		if err != nil {
+			return "", method, 502
+		}
+		res.Body.Close()
+		code := res.StatusCode
+		if code == 200 || code == 201 || code == 204 || (method == "MKCOL" && code == 405) {
+			continue
+		}
+		return "", method, code
+	}
+	return name, "", 0
+}
+
+type backupEvent struct {
+	At      int64  `json:"at"`
+	Message string `json:"message"`
+}
+type backupSummary struct {
+	Summary string        `json:"summary"`
+	Events  []backupEvent `json:"events"`
+	Failed  bool          `json:"failed"`
+}
+type dailyState struct {
+	Local, Cloud     string
+	LocalAt, CloudAt int64
+	Files            []string
+	Events           []backupEvent
+}
+
+var backupReport = struct {
+	sync.RWMutex
+	status backupSummary
+}{status: backupSummary{Summary: "未启用 NAS 定时备份", Events: []backupEvent{}}}
+
+func publishBackup(summary string, events []backupEvent, failed bool) {
+	backupReport.Lock()
+	defer backupReport.Unlock()
+	backupReport.status = backupSummary{summary, append([]backupEvent{}, events...), failed}
+	if failed {
+		log.Print("Backup: ", summary)
+	}
+}
+func scheduleBackups() {
+	if os.Getenv("MIMAJI_DAILY") != "1" {
+		return
+	}
+	for {
+		dailyCheck("/backups", os.Getenv("MIMAJI_AUTO_DAV") == "1", "/run/secrets/mimaji-dav.json", time.Now())
+		time.Sleep(15 * time.Minute)
+	}
+}
+func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time) {
+	var s dailyState
+	const index = "schedule.json"
+	raw, err := os.ReadFile(filepath.Join(folder, index))
+	if (err == nil && json.Unmarshal(raw, &s) != nil) || (err != nil && !os.IsNotExist(err)) {
+		publishBackup("无法读取备份索引，请检查备份卷", nil, true)
+		return
+	}
+	vault, e := os.ReadFile(filepath.Join(dir, "vault.json"))
+	if os.IsNotExist(e) {
+		publishBackup("等待首次保存密码库", s.Events, false)
+		return
+	}
+	if e != nil || !valid(vault) {
+		publishBackup("无法读取有效密码库，未执行备份", s.Events, true)
+		return
+	}
+	stamp := now.UnixMilli()
+	digest := tag(vault)
+	changed := false
+	add := func(msg string) {
+		changed = true
+		s.Events = append([]backupEvent{{stamp, msg}}, s.Events...)
+		if len(s.Events) > 60 {
+			s.Events = s.Events[:60]
+		}
+	}
+	const day = 86400000
+	localOK := false
+	if len(s.Files) > 0 && s.Local == digest {
+		name := s.Files[0]
+		if isDailyName(name) {
+			b, err := os.ReadFile(filepath.Join(folder, name))
+			localOK = err == nil && bytes.Equal(b, vault)
+		}
+	}
+	if !localOK && (s.Local == digest || stamp-s.LocalAt >= day || s.LocalAt == 0) {
+		name := "vault-" + now.UTC().Format("20060102-150405") + "-" + random()[:12] + ".json"
+		dst := filepath.Join(folder, name)
+		if atomicAt(folder, name, vault) != nil {
+			publishBackup("本地备份失败，请检查权限与剩余空间", s.Events, true)
+			return
+		}
+		b, err := os.ReadFile(dst)
+		if err != nil || !bytes.Equal(b, vault) {
+			publishBackup("本地备份读回校验失败", s.Events, true)
+			return
+		}
+		s.Files = append([]string{name}, s.Files...)
+		s.Local = digest
+		s.LocalAt = stamp
+		add("本地校验通过 · " + name)
+	}
+	summary := "本地自动备份已开启 · 仅保留最近 30 份"
+	failed := false
+	if cloud {
+		summary = "本地与坚果云自动备份已开启"
+		if s.Cloud != digest && (stamp-s.CloudAt >= day || s.CloudAt == 0) {
+			var cred struct{ Account, Secret string }
+			b, err := os.ReadFile(credentialFile)
+			if err != nil || json.Unmarshal(b, &cred) != nil || strings.TrimSpace(cred.Account) == "" || strings.Contains(cred.Account, ":") || strings.TrimSpace(cred.Secret) == "" {
+				failed = true
+				summary = "坚果云凭据缺失或无效，请检查挂载"
+			} else {
+				name, stage, code := uploadBackup(context.Background(), vault, cred.Account, cred.Secret)
+				if code != 0 {
+					failed = true
+					summary = fmt.Sprintf("坚果云 %s 失败（%d），15 分钟后重试", stage, code)
+				} else {
+					s.Cloud = digest
+					s.CloudAt = stamp
+					add("坚果云已接收 · " + name)
+				}
+			}
+			if failed {
+				add(summary)
+			}
+		}
+	}
+	for len(s.Files) > 30 {
+		old := s.Files[len(s.Files)-1]
+		if !isDailyName(old) || old == s.Files[0] {
+			failed = true
+			summary = "备份索引异常，已停止清理"
+			break
+		}
+		if e := os.Remove(filepath.Join(folder, old)); e != nil && !os.IsNotExist(e) {
+			failed = true
+			summary = "清理旧备份失败"
+			break
+		}
+		s.Files = s.Files[:len(s.Files)-1]
+		changed = true
+	}
+	if changed {
+		data, _ := json.Marshal(s)
+		if atomicAt(folder, index, data) != nil {
+			publishBackup("无法保存备份索引，请检查空间", s.Events, true)
+			return
+		}
+	}
+	publishBackup(summary, s.Events, failed)
+}
+func isDailyName(name string) bool {
+	return regexp.MustCompile("^vault-[0-9]{8}-[0-9]{6}-[a-zA-Z0-9_-]{12}[.]json$").MatchString(name)
 }

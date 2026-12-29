@@ -4,6 +4,6 @@ services:
       MIMAJI_INBOX_PAIR: "1"
       MIMAJI_MAIL_DOMAIN: "${MIMAJI_MAIL_DOMAIN:?Set a dedicated test domain}"
     volumes:
-      - mimaji_pair_122:/run/mimaji-private
+      - mimaji_pair_123:/run/mimaji-private
 volumes:
-  mimaji_pair_122:
+  mimaji_pair_123:

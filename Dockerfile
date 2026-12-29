@@ -7,10 +7,11 @@ RUN mkdir -p /private && chown 10001:10001 /private && chmod 700 /private && mkd
 RUN test -s /etc/ssl/certs/ca-certificates.crt || apk add --no-cache ca-certificates
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-LABEL org.opencontainers.image.title="Mimaji" org.opencontainers.image.version="1.2.2"
+LABEL org.opencontainers.image.title="Mimaji" org.opencontainers.image.version="1.2.3"
 COPY --from=build /mimaji /mimaji
 COPY --from=build /recovery /recovery
 COPY --from=build --chown=10001:10001 /data /data
+COPY --from=build --chown=10001:10001 /data /backups
 COPY --from=build --chown=10001:10001 /private /run/mimaji-private
 ENV DATA_DIR=/data
 USER 10001:10001

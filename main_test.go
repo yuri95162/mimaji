@@ -513,3 +513,79 @@ func TestLoginIsolation(t *testing.T) {
 	check("192.0.2.1", code, 429)
 	check("192.0.2.2", code, 204)
 }
+
+func TestDailySchedule(t *testing.T) {
+	cookie := testSession(t)
+	defer publishBackup("off", nil, false)
+	dest := t.TempDir()
+	cred := filepath.Join(t.TempDir(), "private.json")
+	os.WriteFile(cred, []byte(`{"account":"fixture","secret":"synthetic-password"}`), 0600)
+	original := backupHTTP.Transport
+	defer func() { backupHTTP.Transport = original }()
+	writes := 0
+	status := 201
+	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "dav.jianguoyun.com" {
+			t.Fatal("host")
+		}
+		if r.Method == "PUT" {
+			writes++
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Fatal("overwrite")
+			}
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewReader(nil))}, nil
+	})
+	now := time.Now()
+	dailyCheck(dest, true, cred, now)
+	if writes != 0 {
+		t.Fatal("empty")
+	}
+	if atomic("vault.json", sampleBox(1)) != nil {
+		t.Fatal()
+	}
+	dailyCheck(dest, true, cred, now)
+	dailyCheck(dest, true, cred, now.Add(25*time.Hour))
+	if writes != 1 {
+		t.Fatal("unchanged")
+	}
+	atomic("vault.json", sampleBox(2))
+	dailyCheck(dest, true, cred, now.Add(time.Hour))
+	if writes != 1 {
+		t.Fatal("early")
+	}
+	status = 507
+	dailyCheck(dest, true, cred, now.Add(26*time.Hour))
+	if !backupReport.status.Failed {
+		t.Fatal("missing failure")
+	}
+	status = 201
+	dailyCheck(dest, true, cred, now.Add(27*time.Hour))
+	if backupReport.status.Failed || writes != 2 {
+		t.Fatal("retry")
+	}
+	os.WriteFile(filepath.Join(dest, "manual.json"), []byte("keep"), 0600)
+	for i := 3; i <= 34; i++ {
+		atomic("vault.json", sampleBox(byte(i)))
+		dailyCheck(dest, false, cred, now.Add(time.Duration(i)*24*time.Hour))
+	}
+	files, _ := filepath.Glob(filepath.Join(dest, "vault-*.json"))
+	if len(files) != 30 {
+		t.Fatal(len(files))
+	}
+	if _, err := os.Stat(filepath.Join(dest, "manual.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range []bool{false, true} {
+		r := httptest.NewRequest("GET", "/api/backups", nil)
+		r.Header.Set("X-Mimaji", "1")
+		if auth {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		api(w, r)
+		if (!auth && w.Code != 401) || (auth && w.Code != 200) || bytes.Contains(w.Body.Bytes(), []byte("synthetic-password")) {
+			t.Fatal("report")
+		}
+	}
+}
