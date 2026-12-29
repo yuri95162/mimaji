@@ -515,7 +515,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.5",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.6",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -1200,6 +1200,25 @@ open class Main:ComponentActivity(){
   }
  }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
+  var report by remember(host){mutableStateOf("")}
+  var reportOpen by remember{mutableStateOf(false)}
+  LaunchedEffect(reportOpen,host){
+   if(reportOpen)report=try{
+    val result=JSONObject(request("/api/backups").body)
+    val events=result.getJSONArray("events")
+    buildString{
+     append(result.getString("summary"))
+     for(i in 0 until minOf(10,events.length())){
+      val row=events.getJSONObject(i)
+      append("\n\n"+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(row.getLong("at")))+"\n"+row.getString("message"))
+     }
+    }
+   }catch(e:Exception){"无法读取备份状态，请检查连接和 NAS 版本。"}
+  }
+  if(reportOpen)AlertDialog(onDismissRequest={reportOpen=false},title={Text("NAS 自动备份")},text={
+   Text(report.ifEmpty{"正在读取…"},Modifier.verticalScroll(rememberScrollState()))
+  },confirmButton={TextButton(onClick={reportOpen=false}){Text("完成")}})
+
   var timeout by remember{mutableStateOf(false)}
   var log by remember{mutableStateOf(false)}
   if(timeout)AlertDialog(onDismissRequest={timeout=false},title={Text("自动锁定")},text={
@@ -1260,6 +1279,7 @@ open class Main:ComponentActivity(){
    }
    Panel{
     Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
+    DividerLine(60);Option("Archive","NAS 自动备份",0xff347ef6){report="";reportOpen=true}
     DividerLine(60);Option("Server","坚果云备份",0xff347ef6){open("坚果云备份")}
     DividerLine(60);Option("Archive","导出加密备份",0xff5557cf){
      if(busy)message="正在同步，请稍后重试" else{
@@ -1272,7 +1292,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.5",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.6",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

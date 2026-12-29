@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import UIKit
 import UniformTypeIdentifiers
 
@@ -208,6 +209,38 @@ struct NativeLibrary:View {
  @State private var logs=false
  @State private var organize=false
  @State private var dav=false
+ @State private var backupPanel=false
+ @State private var folderStatus=""
+ private var backupID:String{
+  guard let snap=v.snapshot else{return ""}
+  return "daily."+SHA256.hash(data:Data(snap.host.utf8)+snap.box.salt).map{String(format:"%02x",$0)}.joined()
+ }
+ @MainActor func dailyCopy() async {
+  guard v.open,v.online,!v.conflict,!v.busy,let snap=v.snapshot,snap.host==v.host else{return}
+  let store=UserDefaults.standard,id=backupID
+  guard let bookmark=store.data(forKey:id),store.string(forKey:id+".tag") != snap.tag,
+    Date().timeIntervalSince1970-store.double(forKey:id+".last")>=86400 else{return}
+  do{
+   let name=try await Task.detached(priority:.utility){ () throws -> String in
+    var stale=false
+    let url=try URL(resolvingBookmarkData:bookmark,options:[],relativeTo:nil,bookmarkDataIsStale:&stale)
+    guard !stale,url.startAccessingSecurityScopedResource() else{throw Issue("请重新选择文件夹")}
+    defer{url.stopAccessingSecurityScopedResource()}
+    let dest=url.appendingPathComponent("Mimaji-"+String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".json")
+    let data=try JSONEncoder().encode(snap.box)
+    try data.write(to:dest,options:.withoutOverwriting)
+    guard try Data(contentsOf:dest)==data else{throw Issue("写入校验失败")}
+    return dest.lastPathComponent
+   }.value
+   guard store.data(forKey:id)==bookmark else{return}
+   store.set(snap.tag,forKey:id+".tag");store.set(Date().timeIntervalSince1970,forKey:id+".last")
+   store.set(name,forKey:id+".name")
+   folderStatus="已写入所选目录";v.event("自动备份已写入目录")
+  }catch{
+   folderStatus="自动备份失败，请检查目录权限和空间"
+   v.message=folderStatus;v.event(folderStatus)
+  }
+ }
  @State private var diagnostics=false
  @State private var exporting=false
  @State private var export:VaultExport?
@@ -525,6 +558,8 @@ struct NativeLibrary:View {
      if let box=v.snapshot?.box{export=VaultExport(box);exporting=true}
     }label:{option("square.and.arrow.up",.indigo,"导出加密备份")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
+    Button{backupPanel=true}label:{option("clock.arrow.circlepath",.indigo,"自动备份与记录","查看")}
+    Divider().padding(.leading,44)
     Button{dav=true}label:{option("cloud",blue,"坚果云备份","加密副本")}.disabled(v.busy || v.snapshot==nil)
     Divider().padding(.leading,44)
     Button{
@@ -542,7 +577,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.5").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.6").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -601,6 +636,15 @@ struct NativeLibrary:View {
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
   .sheet(isPresented:$organize){OrganizePanel(){filter="全部";query=""}}
   .sheet(isPresented:$dav){CloudPanel()}
+  .sheet(isPresented:$backupPanel){
+   AutoBackupPanel(id:backupID,status:$folderStatus){await dailyCopy()}
+  }
+  .task(id:backupID){
+   while !Task.isCancelled{
+    await dailyCopy()
+    try? await Task.sleep(nanoseconds:300_000_000_000)
+   }
+  }
   .sheet(isPresented:$logs){ActivityPanel()}
   .onAppear{showDraft=v.resumeDraft() != nil}
   .alert("恢复未保存的编辑？",isPresented:$showDraft){
@@ -1270,4 +1314,58 @@ struct CloudPanel:View {
 private func davError(_ code:Int,_ stage:String)->String{
  let hints=[401:"请使用坚果云账号和第三方应用密码",403:"请检查应用授权和目录写入权限",404:"未找到备份目录",409:"请检查 Mimaji 文件夹",412:"文件冲突，请重试",429:"请求过于频繁，请稍后再试",507:"云空间不足"]
  return stage+"失败 ("+String(code)+") · "+(hints[code] ?? "请检查 WebDAV 服务")
+}
+
+struct AutoBackupPanel:View{
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var dismiss
+ let id:String
+ @Binding var status:String
+ let run:() async -> Void
+ @State private var picking=false
+ @State private var report="正在读取…"
+ var body:some View{
+  NavigationStack{
+   Form{
+    Section("iCloud 云盘或本机目录"){
+     let prefs=UserDefaults.standard
+     let enabled=prefs.data(forKey:id) != nil
+     Text(enabled ? "自动备份已开启":"自动备份未开启")
+     Button(enabled ? "更换文件夹":"选择文件夹并开启"){picking=true}
+     if enabled{Button("停止自动备份",role:.destructive){
+      prefs.removeObject(forKey:id);status="已停止，已有文件保留"
+     }}
+     if !status.isEmpty{Text(status)}
+     if let file=prefs.string(forKey:id+".name"){Text("最近写入 "+file).font(.caption)}
+     Text("请在文件选择器中选取 iCloud 云盘目录。应用在线解锁时每 5 分钟检查，有变更且距上次成功满 24 小时才写新文件。仅含加密密码库。目录写入成功不代表云端上传已完成。").font(.footnote).foregroundColor(.secondary)
+    }
+    Section("NAS 自动备份"){Text(report).font(.footnote)}
+   }.navigationTitle("自动备份与记录").navigationBarTitleDisplayMode(.inline)
+   .toolbar{Button("完成"){dismiss()}}
+   .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]){result in
+    do{
+     let url=try result.get()
+     guard url.startAccessingSecurityScopedResource() else{throw Issue("无法访问目录")}
+     defer{url.stopAccessingSecurityScopedResource()}
+     let bookmark=try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
+     let prefs=UserDefaults.standard
+     prefs.set(bookmark,forKey:id)
+     for suffix in [".tag",".last",".name"]{prefs.removeObject(forKey:id+suffix)}
+     status="已选择，在线时自动写入";Task{await run()}
+    }catch{status="未更改目录，请确认访问权限"}
+   }
+   .task{
+    do{
+     let (data,_)=try await v.send("/api/backups")
+     guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,let text=obj["summary"] as? String else{throw Issue("格式错误")}
+     var lines=[text]
+     for r in (obj["events"] as? [Row] ?? []).prefix(10){
+      let d=Date(timeIntervalSince1970:(r["at"] as? Double ?? 0)/1000)
+      lines.append(d.formatted()+"  "+(r["message"] as? String ?? ""))
+     }
+     report=lines.joined(separator:"\n\n")
+    }catch{report="无法读取备份状态，请检查连接或 NAS 版本"}
+   }
+  }
+ }
 }
