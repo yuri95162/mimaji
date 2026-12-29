@@ -255,12 +255,14 @@ struct NativeLibrary:View {
 
  @AppStorage("quick") var quick=false
  var tag:String{v.snapshot?.tag ?? ""}
- var rows:[Row]{v.entries.filter{r in
+ var rows:[Row]{
+  let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+  return v.entries.filter{r in
   guard r.deleted == (filter=="回收站" && tab==0) else{return false}
   if tab==1{return !r.str("totp").isEmpty}
   if tab==2{return r.str("kind")=="生成的密码"}
   if !["全部","回收站"].contains(filter) && !(filter=="收藏" && r["fav"] as? Bool==true) && r.str("group") != filter{return false}
-  return query.isEmpty || ["platform","name","link","user","group","tags"].contains{r.str($0).localizedCaseInsensitiveContains(query)}
+  return term.isEmpty || ["platform","name","link","user","group","tags"].contains{r.str($0).localizedCaseInsensitiveContains(term)}
  }}
  func copy(_ s:String){
   UIPasteboard.general.setItems([["public.utf8-plain-text":s]],options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(45)])
@@ -422,7 +424,17 @@ struct NativeLibrary:View {
      Text(v.online ? "已同步":"只读").font(.caption).foregroundColor(muted)
     }
    }.font(.subheadline.weight(.medium)).padding(.horizontal,4)
-   if items.isEmpty{Placeholder(icon:"magnifyingglass",title:"暂无记录",hint:query.isEmpty ? (filter=="回收站" ? "已移除的记录会保留在这里":"点右上角加号创建一条记录"):"试试其他名称或账号")}
+   if items.isEmpty{
+    if !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+     Placeholder(icon:"magnifyingglass",title:"没有匹配的账号",hint:"试试其他名称或账号")
+     Button("清空搜索"){query=""}.buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }else if filter=="全部" || filter=="回收站"{
+     Placeholder(icon:filter=="全部" ? "key":"trash",title:filter=="全部" ? "暂无记录":"回收站为空",hint:filter=="全部" ? "点右上角加号创建记录":"已移除的记录会保留在这里")
+    }else{
+     Placeholder(icon:filter=="收藏" ? "star":"folder",title:filter=="收藏" ? "还没有收藏":"当前分组暂无记录",hint:"切换到全部查看其他账号")
+     Button("查看全部记录"){filter="全部";query=""}.buttonStyle(.bordered).buttonBorderShape(.capsule)
+    }
+   }
    else{records(items)}
   }
  }
@@ -480,7 +492,7 @@ struct NativeLibrary:View {
      TextField("",text:$label,prompt:Text("可选").foregroundColor(muted)).focused($naming).submitLabel(.done).onSubmit{naming=false}
     }
     Button("保存"){
-     var r=fresh("生成的密码");r["platform"]=label.isEmpty ? "随机密码":label;r["pass"]=generated;r["changed"]=stamp()
+     var r=fresh("生成的密码");let clean=label.trimmingCharacters(in:.whitespacesAndNewlines);r["platform"]=clean.isEmpty ? "随机密码":clean;r["pass"]=generated;r["changed"]=stamp()
      naming=false;v.write(r,tag){label="";roll()}
     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
    }.padding(14).panel(19).id("saveGenerator")
@@ -577,7 +589,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.7").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.8").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{

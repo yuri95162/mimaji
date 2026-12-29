@@ -515,7 +515,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.7",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.8",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -589,12 +589,13 @@ open class Main:ComponentActivity(){
   var alphabetical by remember{mutableStateOf(false)}
 
   fun roll(){generated=password(size,symbols)}
-  val filtered=remember(data,filter,query,tab,alphabetical){
+  val term=query.trim()
+  val filtered=remember(data,filter,term,tab,alphabetical){
     all.filter{r->
        (r.optLong("trash")>0)==(tab==0&&filter=="回收站") && when(tab){
         1->r.text("totp").isNotBlank()
         2->r.text("kind")=="生成的密码"
-        else->(filter=="全部"||filter=="回收站"||filter=="收藏"&&r.optBoolean("fav")||r.text("group")==filter)&&listOf("name","platform","user","link","group","tags").any{r.text(it).contains(query,true)}
+        else->(filter=="全部"||filter=="回收站"||filter=="收藏"&&r.optBoolean("fav")||r.text("group")==filter)&&listOf("name","platform","user","link","group","tags").any{r.text(it).contains(term,true)}
        }
     }.let{if(alphabetical)it.sortedBy{r->r.title().lowercase()} else it}
   }
@@ -761,16 +762,20 @@ open class Main:ComponentActivity(){
         item(key="generator-name"){
          Row(Modifier.fillMaxWidth().padding(vertical=16.dp).clip(RoundedCornerShape(18.dp)).background(surfaceColor).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically){
           Box(Modifier.weight(1f)){Input("记录名称（可选）",name){if(!writing)name=it}}
-          Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
+          Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.trim().ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
          }
         }
         if(filtered.isNotEmpty())item{SectionLabel("已保存 · "+filtered.size)}
        }
        if(filtered.isEmpty()&&tab==0)item{
         Column(Modifier.fillMaxWidth().padding(vertical=54.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
-         Box(Modifier.background(accent.copy(.09f),CircleShape).padding(20.dp)){Glyph(if(tab==1)"Timer" else "SearchX",32,accent)}
-         Text(if(tab==1)"暂无验证码" else "暂无记录",fontWeight=FontWeight.Bold)
-         Text(if(tab==1)"在账号编辑页添加验证码密钥" else if(query.isEmpty())"点右上角加号创建记录" else "试试其他名称或账号",color=subdued,fontSize=14.sp)
+         Box(Modifier.background(accent.copy(.09f),CircleShape).padding(20.dp)){Glyph("SearchX",32,accent)}
+         Text(when{term.isNotEmpty()->"没有匹配的账号";filter=="收藏"->"还没有收藏";filter=="全部"->"暂无记录";else->"当前分组暂无记录"},fontWeight=FontWeight.Bold)
+         when{
+          term.isNotEmpty()->TextButton(onClick={focus.clearFocus();query=""}){Text("清空搜索")}
+          filter!="全部"->TextButton(onClick={focus.clearFocus();filter="全部";query=""}){Text("查看全部记录")}
+          else->Text("点右上角加号创建记录",color=subdued,fontSize=14.sp)
+         }
         }
        }
        itemsIndexed(filtered,key={_,r->r.text("uid")}){i,r->
@@ -1321,7 +1326,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.7",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.8",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

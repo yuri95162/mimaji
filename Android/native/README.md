@@ -1,4 +1,4 @@
-# 密码集 2.1.7 原生预览版
+# 密码集 2.1.8 原生预览版
 
 Android 使用 Kotlin、Jetpack Compose、Android Keystore 和系统自动填充服务。iOS 使用 SwiftUI、CryptoKit 和钥匙串。两端直接连接现有 HTTPS 密码集服务，使用同一份 mimaji-1 加密库，无需重建容器。
 
