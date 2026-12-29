@@ -306,7 +306,7 @@ function settings() {
   const legacyCount = legacyInfoCount();
   modal(
     '设置',
-    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.3</small></div>` +
+    `<div class="settinglogo">${mark}<b>密码集</b><small>个人版 · 1.2.4</small></div>` +
       select(
         'timeout',
         '闲置自动锁定',
@@ -317,7 +317,7 @@ function settings() {
       (demo
         ? info('演示库使用虚构数据，修改仅本次有效。')
         : option('change', '更换主密码', 'KeyRound') + option('mailGrant','邮件访问保护','LockKeyhole') + option('logout', '断开此设备', 'LogOut')) +
-        option('groupsEdit','管理分组','Folder') +
+        option('organizeHistory','重复记录与分组整理','Layers')+option('groupsEdit','管理分组','Folder') +
         option('showEventLog', '查看操作及登录日志', 'List') +
         (legacyCount
           ? option('clearLegacyInfo', '清除旧版原始说明与关联信息', 'Trash2', '', 'danger')
@@ -333,7 +333,7 @@ function backups() {
     '导入与备份',
     info('支持原版「钥集」加密网页和密码集加密备份。请先在原浏览器中保存最新的加密网页。') +
       option('import', '导入加密文件', 'FileUp') +
-      option('csv', '导入 CSV 表格', 'FileText') +
+      option('csv', '导入 CSV 表格', 'FileText') + option('organizeHistory','重复记录与分组整理','Layers') +
       option('export', '下载加密备份', 'FileDown') +
       (demo?'':option('dailyReport','自动备份与记录','Archive')+option('nutstore','坚果云备份','Cloud')) +
       info(

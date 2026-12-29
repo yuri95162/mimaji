@@ -20,3 +20,14 @@ for (const root of ['public','Android/assets']) {
   assert.throws(()=>save({uid:'missing'},false))
 }
 console.log('PASS draft history and reserved import groups')
+
+const source=readFileSync('public/transfer.js','utf8')
+const plan=vm.runInNewContext(source.slice(source.indexOf('function reviewPlan('))+';reviewPlan',{recordTitle:x=>x.platform,sub:x=>x.user})
+const original={uid:'a',platform:'sample',user:'demo',pass:'sample',history:[],group:'Dev',refs:[{name:'name',value:'value'}]}
+const changed=(uid,extra)=>({...original,uid,...extra})
+const actions=plan([original,changed('b',{changed:2}),changed('c',{history:[{value:'old'}]}),changed('d',{group:' dev '}),
+ changed('e',{pass:'updated'}),changed('f',{trash:1}),changed('g',{refs:[]}),changed('h',{custom:true})])
+assert.equal(actions.length,2)
+assert.equal(actions[0].id,'b')
+assert.equal(actions[1].to,'Dev')
+console.log('PASS duplicate and group preview')

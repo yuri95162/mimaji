@@ -119,8 +119,14 @@ def shot(name):
 node=next(n for n in ET.parse("page.xml").iter() if n.get("text")=="Apple")
 x,y,r,b=map(int,re.findall(r"\d+",node.get("bounds")))
 pos=[str((x+r)//2),str((y+b)//2)]
-subprocess.run(["adb","shell","input","swipe",*pos,*pos,"850"],check=True)
-assert "多选" in dump()
+# Wait for launch animation before the first long press and confirm it on screen.
+time.sleep(1)
+subprocess.run(["adb","shell","input","swipe",*pos,*pos,"1100"],check=True)
+for _ in range(3):
+ if "多选" in dump():break
+else:
+ shot("longpress-failed")
+ raise AssertionError("long press did not show selection")
 shot("longpress")
 hit("多选")
 assert "已选 1" in dump()

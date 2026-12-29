@@ -2236,3 +2236,16 @@ dialog header.editTop{display:flex;align-items:center;justify-content:space-betw
 .check:has([data-batch]){padding:12px 8px;margin:0;border-bottom:1px solid var(--line);cursor:pointer}
 
 .pageNav{display:flex;align-items:center;justify-content:center;gap:12px;min-height:48px;font-size:14px;font-variant-numeric:tabular-nums}
+
+.archiveTools{display:grid;gap:6px;margin:12px 0 4px}
+.mailFind,.mailSelect{display:flex;align-items:center;gap:10px}
+.mailFind{padding:0 14px;border-radius:16px;background:rgba(122,137,165,.11)}
+.mailFind input{min-width:0;flex:1;font:inherit;font-size:16px;border:0;background:none;color:inherit;padding:0;outline:none;box-shadow:none}
+.mailFind:focus-within{box-shadow:inset 0 0 0 1px rgba(128,138,156,.36)}
+.mailSelect{justify-content:flex-end;flex-wrap:wrap}
+.archiveTools button{border:0;background:none;color:var(--blue,#387bee);font-size:14px;font-weight:600;min-height:42px;padding:0 5px}
+.archiveTools .removeMail{color:#e34b52}
+.archiveTools button:disabled{opacity:.45}
+.reviewRow{display:flex;gap:12px;align-items:center;border-bottom:1px solid rgba(127,127,127,.17);padding:14px 4px;overflow-wrap:anywhere}
+.reviewRow input{width:19px;height:19px;flex:none}
+.reviewRow small{display:block;opacity:.7;margin-top:5px}

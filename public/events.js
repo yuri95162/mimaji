@@ -496,6 +496,7 @@ async function run(a, v, b) {
       if(saved){$('#davUser').value=saved.account;$('#davSecret').value=saved.secret}
       return;
     }
+    case 'organizeHistory':return reviewHistory();
     case 'groupsEdit':{
       const groups=groupNames();
       need(groups.length,'暂无分组，可在编辑记录时新建');

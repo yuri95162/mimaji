@@ -304,3 +304,52 @@ function resolveImportGroups(rows) {
     r.group=choices.get(group);
   }
 }
+
+// Only metadata that cannot change a login is ignored. Keep passwords, notes,
+// custom fields, history and extension data in the comparison.
+function reviewPlan(rows){
+ const seen=new Map(),groups=new Map(),choices=[];
+ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?
+   Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+ for(const r of rows){
+  if(r.trash)continue;
+  const {uid,changed,used,trash,...content}=r;
+  const fingerprint=JSON.stringify(canonical(content));
+  const first=seen.get(fingerprint);
+  if(first)choices.push({type:'copy',id:uid,keep:first.uid,label:recordTitle(r),sub:sub(r)});
+  else seen.set(fingerprint,r);
+  if(r.group)groups.set(r.group,(groups.get(r.group)||0)+1);
+ }
+ const names=new Map();
+ for(const [name,n] of groups){
+  const trim=name.trim().replace(/\s+/g,' '),key=trim.normalize('NFKC').toLowerCase();
+  let to=names.get(key);
+  if(to===undefined){
+    to=['全部','收藏','回收站'].includes(trim)?'历史 · '+trim:trim;
+    names.set(key,to);
+  }
+  if(name!==to)choices.push({type:'group',name,to,n});
+ }
+ return choices;
+}
+function reviewHistory(){
+ const plan=reviewPlan(db.rows);
+ if(!plan.length)return toast('未发现完全重复的记录或可合并分组');
+ const preview=plan.slice(0,200);
+ const label=(x,i)=>{
+  const title=x.type==='copy'?'重复记录 · '+(isHidden()?'••••':x.label):'合并分组 · '+(isHidden()?'••••':x.name+' → '+(x.to||'未分组'));
+  const desc=x.type==='copy'?(isHidden()?'':x.sub+' · ')+'保留首条，副本移入回收站':x.n+' 条记录，保留内容';
+  return '<label class="reviewRow"><input type="checkbox" data-review="'+i+'"><span>'+esc(title)+'<small>'+esc(desc)+'</small></span></label>';
+ };
+ modal('重复记录与分组整理',info('找到 '+plan.length+' 项建议，本次显示 '+preview.length+' 项。只处理勾选项。密码、备注、历史或其他内容不同的记录会保留。分组合并后如需撤销，请从备份恢复。')+
+  preview.map(label).join(''),action('close','取消','secondary')+action('ok','处理所选'),async()=>{
+   const chosen=$$('[data-review]:checked').map(el=>preview[+el.dataset.review]);
+   need(chosen.length,'请先选择要处理的项目');
+   const remove=new Set(chosen.filter(x=>x.type==='copy').map(x=>x.id));
+   const rename=new Map(chosen.filter(x=>x.type==='group').map(x=>[x.name,x.to]));
+   if(!confirm('将 '+remove.size+' 条副本移入回收站，调整 '+rename.size+' 个分组。确认继续？'))return;
+   const at=now();
+   const rows=db.rows.map(r=>r.trash?r:remove.has(r.uid)?{...r,trash:at,changed:at}:rename.has(r.group)?{...r,group:rename.get(r.group),changed:at}:r);
+   await commit({...db,rows},'整理完成',()=>{mode='all';selected='';q=''});
+  });
+}

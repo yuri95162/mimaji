@@ -249,7 +249,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.3</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.4</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -516,10 +516,10 @@ function drawInbox(){
   $('#records').innerHTML='<div id="inboxPage" data-hidden="'+isHidden()+'">'+
     '<div class="mailCompose"><div class="row mailTop">'+I('Envelope',21)+'<strong class="grow clip">全部收件地址</strong>'+
     btn('refreshMail','RefreshCw','刷新邮件','ib')+'</div><p id="mailStatus" role="status"></p></div>'+
-    '<h2>收件箱</h2><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
+    '<h2>收件箱</h2><small>NAS 归档超过 7 天自动删除，原邮箱不受影响</small><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
   const address=requestedMailbox;requestedMailbox='';queryMail(address);
 }
-function queryMail(address="") {
+function queryMail(address="",term="") {
   if(demo)return toast('请先连接你的私人密码库');
   stopMail();
   const view=$('#inboxPage');
@@ -535,18 +535,66 @@ function queryMail(address="") {
   const more=$('#mailMore');
   more.hidden=true;
   let rows=[],revision='',next='',lastSuccess='',delay=5000,busyMail=false;
+  let picking=false;
+  const picked=new Set();
+  view.querySelector('.archiveTools')?.remove();
+  if(!address){
+    const tools=document.createElement('div');
+    tools.className='archiveTools';
+    tools.innerHTML='<div class="mailFind">'+I('Search',17)+'<input type="search" maxlength="180" autocomplete="off" placeholder="搜索地址、主题或验证码" aria-label="搜索归档邮件"><button type="button">搜索</button></div><div class="mailSelect"></div>';
+    view.querySelector('.mailCompose').after(tools);
+    const field=tools.querySelector('input');
+    field.value=term;
+    const find=()=>queryMail('',field.value.trim());
+    field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();find()}};
+    field.onsearch=()=>{if(term&&!field.value)find()};
+    tools.querySelector('button').onclick=find;
+    panel.tools=()=>{
+      const area=tools.querySelector('.mailSelect');
+      area.replaceChildren();
+      function button(label,fn,danger=false){
+        const el=document.createElement('button');el.type='button';el.textContent=label;el.onclick=fn;
+        if(danger)el.className='removeMail';
+        area.append(el);return el;
+      }
+      if(picking){
+        button(rows.length>200?'选前 200 封':'全选已加载',()=>{picked.clear();for(const m of rows.slice(0,200))picked.add(m.id);paint()});
+        button('删除 '+picked.size,async()=>{
+          if(!picked.size||!confirm('从 NAS 删除所选 '+picked.size+' 封邮件？原邮箱不受影响。'))return;
+          try{
+            await request('inbox/batch-delete','POST',JSON.stringify([...picked]));
+            if(panel===currentMail){toast('所选邮件已删除');queryMail('',term)}
+          }catch(e){if(panel===currentMail)toast('删除失败，请刷新后重试')}
+        },true).disabled=!picked.size;
+      }else if(term)button('清除搜索',()=>queryMail());
+      button(picking?'取消':'选择',()=>{picking=!picking;picked.clear();paint()});
+    };
+    panel.tools();
+  }
+  function paint(){
+    const ids=new Set(rows.map(m=>m.id));
+    for(const id of picked)if(!ids.has(id))picked.delete(id);
+    result.innerHTML=rows.length?rows.map(render).join(''):emptyInbox(true);
+    panel.tools?.();
+    for(const el of result.querySelectorAll('[data-mailpick]'))el.onchange=()=>{
+      const id=Number(el.dataset.mailpick);
+      if(el.checked&&picked.size>=200){el.checked=false;toast('每次最多选择 200 封');return}
+      if(el.checked)picked.add(id);else picked.delete(id);
+      panel.tools?.();
+    };
+  }
   panel.more=()=>{if(next&&!busyMail)poll(true)};
   panel.refresh=()=>{if(!busyMail)poll(false)};
   const hint = text => {status.textContent = text;};
   async function fetchMail(id,append=false) {
     const path=address ? 'mailcode'+(id==null?'':'/detail')+'?e='+encodeURIComponent(address)+(id==null?'':'&id='+encodeURIComponent(id)) :
-      id==null?'inbox?limit=30&'+(append?'before='+encodeURIComponent(next):'since='+encodeURIComponent(revision)):'inbox/detail?id='+encodeURIComponent(id);
+      id==null?(term?'inbox/search?limit=30&':'inbox?limit=30&')+(append?'before='+encodeURIComponent(next):'since='+encodeURIComponent(revision)):'inbox/detail?id='+encodeURIComponent(id);
     const controller=new AbortController(),cancel=()=>controller.abort();
     const timeout=setTimeout(cancel,18000);
     panel.controller.signal.addEventListener('abort',cancel,{once:true});
     let data;
     try{
-      data=await (await request(path,'GET',undefined,{},controller.signal)).json();
+      data=await (await request(path,term&&id==null?'POST':'GET',term&&id==null?term:undefined,{},controller.signal)).json();
     }finally{
       clearTimeout(timeout);
       panel.controller.signal.removeEventListener('abort',cancel);
@@ -580,7 +628,7 @@ function queryMail(address="") {
     const meta='<div class="mailSubject">'+esc(m.subject||'无主题')+'</div>'+
       '<div class="mailSender clip">'+esc(m.from||m.sender||'')+'</div>'+
       '<div class="mailMeta"><span>'+esc(m.to||address)+'</span><time>'+esc(m.date||m.time||'')+'</time></div>';
-    return '<article class="mailItem card"><div class="row"><div class="grow">'+
+    return '<article class="mailItem card">'+(picking?'<label class="check"><input type="checkbox" data-mailpick="'+Number(m.id)+'" '+(picked.has(m.id)?'checked':'')+'>选择此邮件</label>':'')+'<div class="row"><div class="grow">'+
       (code ? '<strong class="mono">'+(hidden?'••••••':esc(code))+'</strong>':'未识别到验证码')+
       '</div>'+(code?action('copyMail','复制','secondary','Copy',String(i)):'')+'</div>'+
       (hidden?'':meta+
@@ -616,11 +664,11 @@ function queryMail(address="") {
           for(const m of items)merged.set(m.id,m);
           for(const id of removed)merged.delete(id);
           rows=[...merged.values()].sort((a,b)=>b.id-a.id);
-          result.innerHTML=rows.length?rows.map(render).join(''):emptyInbox(true);
+          paint();
         }
       }else if(!result.childElementCount || revision!==data.revision || JSON.stringify(rows)!==JSON.stringify(items)){
         rows=items.filter(Boolean);
-        result.innerHTML=rows.length?rows.map(render).join(''):emptyInbox(true);
+        paint();
       }
       if(!append)revision=data.revision||'';
       if(append||!data.delta)next=data.next||'';

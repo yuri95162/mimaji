@@ -589,3 +589,76 @@ func TestDailySchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestSevenDayMailAndBatch(t *testing.T) {
+	c := testSession(t)
+	defer func() { inbox = inboxState{} }()
+	s := &inbox
+	if err := s.load("example.org"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	old := now.Add(-mailLifetime - time.Second)
+	for _, date := range []string{old.Format(time.RFC3339), old.In(mailZone).Format(time.DateTime), fmt.Sprint(old.Unix()), fmt.Sprint(old.UnixMilli())} {
+		if !expiredMail(letter{Date: date}, now) {
+			t.Fatal(date)
+		}
+	}
+	if expiredMail(letter{Date: now.Add(-mailLifetime).Format(time.RFC3339)}, now) {
+		t.Fatal("exact boundary")
+	}
+	if !expiredMail(letter{Date: "unknown", archived: old}, now) {
+		t.Fatal("missing date fallback")
+	}
+	batch := []letter{}
+	for i := 1; i <= 42; i++ {
+		batch = append(batch, letter{ID: int64(i), To: "first@example.org", Subject: "Login", Code: "123456", Date: now.Format(time.RFC3339)})
+	}
+	batch[0].Subject = "ALPHA"
+	batch[41].Date = old.Format(time.RFC3339)
+	if e := s.receive(batch); e != nil || len(s.items) != 41 {
+		t.Fatal(e, len(s.items))
+	}
+	call := func(path, body string, status int) map[string]any {
+		r := httptest.NewRequest("POST", "/api/inbox/"+path, bytes.NewBufferString(body))
+		r.AddCookie(c)
+		r.Header.Set("X-Mimaji", "1")
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d expected %d", path, w.Code, status)
+		}
+		var obj map[string]any
+		json.Unmarshal(w.Body.Bytes(), &obj)
+		return obj
+	}
+	if call("search?limit=30", "alpha", 200)["total"] != float64(1) {
+		t.Fatal("deep search")
+	}
+	if call("search?limit=30", "123456", 200)["next"] == "" {
+		t.Fatal("pagination")
+	}
+	call("batch-delete", "[1,1]", 400)
+	call("batch-delete", "[1,99]", 404)
+	if len(s.items) != 41 {
+		t.Fatal("partial removal")
+	}
+	call("batch-delete", "[1,2]", 200)
+	s.expire(now.Add(mailLifetime))
+	if len(s.items) != 39 {
+		t.Fatal("early expiration")
+	}
+	s.expire(now.Add(mailLifetime + time.Second))
+	if len(s.items) != 0 || len(s.ids) != 0 {
+		t.Fatal("expiration")
+	}
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.receive(batch); e != nil || len(s.items) != 0 {
+		t.Fatal("replay")
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "inbox-*.bin")); len(files) != 0 {
+		t.Fatal("leftover files")
+	}
+}

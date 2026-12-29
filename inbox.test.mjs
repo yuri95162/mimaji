@@ -90,3 +90,14 @@ await route('mail?e=first@example.org&id=124',404)
 assert.equal((await route('mail?e=first@example.org&id=123',200)).item.text,'body')
 assert.equal((await route('mimaji-inbox',200)).items[0].code,'123456')
 console.log('PASS dedicated Worker routes, pairing, rate limits, recipient isolation')
+
+import {extractCode as otpFromMail} from './inbox.worker.mjs'
+for(const [text,expected] of [
+ ['验证码：１２３４５６','123456'],['Your login code is 092 381','092381'],
+ ['987654 is your verification code','987654'],['动态口令为 123-567','123567'],
+ ['OTP: A1B2C3','A1B2C3'],['验证码有效期 10 分钟，订单号 123456',''],
+ ['验证码：2026-12-29',''],['验证码 13812345678',''],['订单 123456',''],
+ ['验证码 1234 秒内有效',''],['Your security code: 012345','012345']
+])assert.equal(otpFromMail({text}),expected,text)
+assert.equal(otpFromMail({content:'<b>验证码</b> &nbsp; <strong>098123</strong>'}),'098123')
+console.log('PASS labelled OTP fixtures')

@@ -4,9 +4,27 @@ const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nos
 const fail=status=>Response.json({ok:false},{headers,status})
 const clip=(v,n)=>String(v??'').slice(0,n)
 const stripTags=v=>clip(v,96000).replace(/<[^>]{0,2000}>/g,' ')
-function extractCode(m){
-  const value=[m.subject,m.text||stripTags(m.content)].join(' ')
-  return value.match(/(?:验证码|动态码|校验码|verification code|one.time password|security code|OTP)[^\d]{0,30}(\d{4,8})(?!\d)/i)?.[1]||''
+export function extractCode(m){
+  // Prefer labelled codes. Never pick an unlabelled number from the footer.
+  const fields=[m.subject,m.text,stripTags(m.content)]
+  const hint=/(?:验证码|动态(?:口令|码)|校验码|确认码|登录码|安全码|授权码|驗證碼|(?:verification|security|login|sign.in|confirmation|authentication|one.time|access|verify)\s*(?:pass(?:word|code)?|code|pin)|\bOTP\b|your code)/giu
+  for(const field of fields){
+    const text=clip(field,48000).normalize('NFKC').replace(/&nbsp;|&#160;|\s+/gi,' ').replace(/[\u200B-\u200D\uFEFF]/g,'')
+    for(const hit of text.matchAll(hint)){
+      const tail=text.slice(hit.index+hit[0].length)
+      const prefix=text.slice(0,hit.index)
+      const after=tail.match(/^[\s:：,，、【(\[-]*(?:(?:is|为|是|如下|为您生成)\s*)?[:：\s【\[(#]*([a-z0-9]{3}[ -][a-z0-9]{3}|[a-z0-9]{4,8})(?![a-z0-9]|[./-]\d)/i)
+      const before=prefix.match(/(?:^|[^\da-z./-])([a-z0-9]{4,8})\s*(?:is (?:your|the)|是您的|为您的|是你的|为你的)\s*$/i)
+      for(const raw of [after?.[1],before?.[1]]){
+        const code=raw?.replace(/[ -]/g,'')
+        if(!code||!/\d/.test(code)||/^(?:19|20)\d{2}(?:[01]\d[0-3]\d)?$/.test(code))continue
+        if(/[a-z]/i.test(code)&&(!/^[A-Z0-9]{6,8}$/.test(code)||!/[A-Z]/.test(code)))continue
+        if(raw===after?.[1] && /^\s*(?:分钟|秒|小时|年|月|日|minutes?|seconds?|\d)/i.test(tail.slice(after[0].length)))continue
+        return code
+      }
+    }
+  }
+  return ''
 }
 async function checkRate(env,ip){
   return (await env.MAIL_RATE.limit({key:ip})).success

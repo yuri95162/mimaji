@@ -271,7 +271,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/log" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" {
+	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/log" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" || r.URL.Path == "/api/inbox/search" || r.URL.Path == "/api/inbox/batch-delete" {
 		locked = false
 		mu.Unlock()
 		serveInbox(w, r)
@@ -383,7 +383,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.3", s.Addr)
+	log.Println("Mimaji 1.2.4", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -463,13 +463,15 @@ func serveMailCode(w http.ResponseWriter, r *http.Request) {
 
 // This device-authorized inbox is separate from the end-to-end encrypted vault.
 type letter struct {
-	ID      int64  `json:"id"`
-	To      string `json:"to"`
-	From    string `json:"from"`
-	Subject string `json:"subject"`
-	Date    string `json:"date"`
-	Code    string `json:"code"`
-	Text    string `json:"text,omitempty"`
+	archived  time.Time
+	searchKey string
+	ID        int64  `json:"id"`
+	To        string `json:"to"`
+	From      string `json:"from"`
+	Subject   string `json:"subject"`
+	Date      string `json:"date"`
+	Code      string `json:"code"`
+	Text      string `json:"text,omitempty"`
 }
 type archiveHistory struct {
 	Root string
@@ -494,11 +496,12 @@ type inboxState struct {
 	known               map[int]string
 
 	sync.Mutex
-	key     cipher.AEAD
-	root    string
-	cursor  int64
-	offline bool
-	items   map[int64]letter
+	key         cipher.AEAD
+	root        string
+	cursor      int64
+	offline     bool
+	retryUnlink map[int64]bool
+	items       map[int64]letter
 }
 
 var inbox inboxState
@@ -519,6 +522,7 @@ func (s *inboxState) read(id int64) (letter, error) {
 }
 func (s *inboxState) load(root string) error {
 	s.root = root
+	s.retryUnlink = map[int64]bool{}
 	s.epoch = random()
 	s.revision = 0
 	s.ids = nil
@@ -587,6 +591,7 @@ func (s *inboxState) load(root string) error {
 			continue
 		}
 		if s.history.Deleted[id] {
+			s.retryUnlink[id] = true
 			continue
 		}
 		m, err := s.read(id)
@@ -595,6 +600,10 @@ func (s *inboxState) load(root string) error {
 			continue
 		}
 		m.Text = ""
+		m.searchKey = mailKey(m)
+		if info, e := f.Info(); e == nil {
+			m.archived = info.ModTime()
+		}
 		s.items[id] = m
 		s.ids = append(s.ids, id)
 	}
@@ -641,9 +650,25 @@ func (s *inboxState) changed(id int64, deleted bool) {
 		s.changes = s.changes[1:]
 	}
 }
+func mailKey(m letter) string {
+	return strings.ToLower(m.To + "\n" + m.From + "\n" + m.Subject + "\n" + m.Code)
+}
 func (s *inboxState) list(q url.Values) map[string]any {
+	ids := s.ids
+	term := q.Get("filter")
+	matches := func(m letter) bool {
+		return term == "" || strings.Contains(m.searchKey, term)
+	}
+	if term != "" {
+		ids = make([]int64, 0)
+		for _, id := range s.ids {
+			if matches(s.items[id]) {
+				ids = append(ids, id)
+			}
+		}
+	}
 	// Older native builds expect the full list when no limit is supplied.
-	limit := len(s.ids)
+	limit := len(ids)
 	if q.Has("limit") {
 		limit, _ = strconv.Atoi(q.Get("limit"))
 		if limit < 1 || limit > 30 {
@@ -664,7 +689,7 @@ func (s *inboxState) list(q url.Values) map[string]any {
 				continue
 			}
 			seen[c.id] = true
-			if item, ok := s.items[c.id]; ok {
+			if item, ok := s.items[c.id]; ok && matches(item) {
 				items = append(items, item)
 			} else {
 				removed = append(removed, c.id)
@@ -673,17 +698,17 @@ func (s *inboxState) list(q url.Values) map[string]any {
 	} else {
 		start := 0
 		if before > 0 {
-			start = sort.Search(len(s.ids), func(i int) bool { return s.ids[i] < before })
+			start = sort.Search(len(ids), func(i int) bool { return ids[i] < before })
 		}
-		end := min(start+limit, len(s.ids))
-		for _, id := range s.ids[start:end] {
+		end := min(start+limit, len(ids))
+		for _, id := range ids[start:end] {
 			items = append(items, s.items[id])
 		}
-		if end < len(s.ids) && end > start {
-			next = strconv.FormatInt(s.ids[end-1], 10)
+		if end < len(ids) && end > start {
+			next = strconv.FormatInt(ids[end-1], 10)
 		}
 	}
-	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "lookupReady": len(interactiveToken) == 64 && domainPattern.MatchString(strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))), "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(s.ids), "lastSuccess": s.lastSuccess}
+	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "lookupReady": len(interactiveToken) == 64 && domainPattern.MatchString(strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))), "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(ids), "lastSuccess": s.lastSuccess}
 }
 func validLetter(m letter, root string) bool {
 	local, domain, ok := strings.Cut(strings.ToLower(m.To), "@")
@@ -714,6 +739,16 @@ func (s *inboxState) receive(batch []letter) error {
 		if !ok || (domain != s.root && !strings.HasSuffix(domain, "."+s.root)) {
 			return fmt.Errorf("wrong domain")
 		}
+		m.archived = time.Now()
+		if expiredMail(m, m.archived) {
+			if m.ID > s.cursor {
+				if e := atomic("inbox.cursor", []byte(fmt.Sprintf("%s %d", s.root, m.ID))); e != nil {
+					return e
+				}
+				s.cursor = m.ID
+			}
+			continue
+		}
 		data, err := json.Marshal(m)
 		if err != nil {
 			return err
@@ -732,6 +767,7 @@ func (s *inboxState) receive(batch []letter) error {
 		}
 		s.changed(m.ID, false)
 		m.Text = ""
+		m.searchKey = mailKey(m)
 		s.items[m.ID] = m
 	}
 	return nil
@@ -845,6 +881,14 @@ func startInbox() {
 		log.Print("Mail archive unavailable")
 		return
 	}
+	inbox.expire(time.Now())
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			inbox.expire(now)
+		}
+	}()
 	go func() {
 		for {
 			inbox.Lock()
@@ -888,7 +932,10 @@ func serveInbox(w http.ResponseWriter, r *http.Request) {
 	s := &inbox
 	enc := json.NewEncoder(w)
 	del := r.URL.Path == "/api/inbox/delete"
-	if (del && r.Method != "POST") || (!del && r.Method != "GET") {
+	search := r.URL.Path == "/api/inbox/search"
+	batch := r.URL.Path == "/api/inbox/batch-delete"
+	post := del || search || batch
+	if (post && r.Method != "POST") || (!post && r.Method != "GET") {
 		w.WriteHeader(405)
 		return
 	}
@@ -899,9 +946,37 @@ func serveInbox(w http.ResponseWriter, r *http.Request) {
 		enc.Encode(logCopy)
 		return
 	}
-	if r.URL.Path == "/api/inbox" {
+	if batch {
+		var ids []int64
+		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 8192))
+		if e != nil || json.Unmarshal(b, &ids) != nil || len(ids) < 1 || len(ids) > 200 {
+			w.WriteHeader(400)
+			return
+		}
 		s.Lock()
-		data := s.list(r.URL.Query())
+		code := s.removeIDs(ids, "批量删除")
+		s.Unlock()
+		if code != 200 {
+			w.WriteHeader(code)
+			return
+		}
+		enc.Encode(map[string]any{"ok": true, "count": len(ids)})
+		return
+	}
+	if r.URL.Path == "/api/inbox" || search {
+		q := r.URL.Query()
+		if search {
+			b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+			if e != nil || strings.TrimSpace(string(b)) == "" {
+				w.WriteHeader(400)
+				return
+			}
+			q.Set("filter", strings.ToLower(strings.TrimSpace(string(b))))
+		} else {
+			q.Del("filter")
+		}
+		s.Lock()
+		data := s.list(q)
 		s.Unlock()
 		enc.Encode(data)
 		return
@@ -914,20 +989,9 @@ func serveInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if del {
-		// Persist the deletion before unlinking so a crash cannot re-import it.
-		s.history.Deleted[id] = true
-		if s.saveHistory() != nil {
-			delete(s.history.Deleted, id)
-			s.record("删除失败", 1)
-			w.WriteHeader(500)
+		if code := s.removeIDs([]int64{id}, "删除成功"); code != 200 {
+			w.WriteHeader(code)
 			return
-		}
-		delete(s.items, id)
-		s.changed(id, true)
-		if err := os.Remove(filepath.Join(dir, s.filename(id))); err != nil && !os.IsNotExist(err) {
-			s.record("已移除 · 文件清理失败", 1)
-		} else {
-			s.record("删除成功", 1)
 		}
 		enc.Encode(map[string]bool{"ok": true})
 		return
@@ -1150,4 +1214,85 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 }
 func isDailyName(name string) bool {
 	return regexp.MustCompile("^vault-[0-9]{8}-[0-9]{6}-[a-zA-Z0-9_-]{12}[.]json$").MatchString(name)
+}
+
+const mailLifetime = 7 * 24 * time.Hour
+
+var mailZone = time.FixedZone("UTC+8", 8*3600)
+
+func expiredMail(m letter, now time.Time) bool {
+	raw := strings.TrimSpace(m.Date)
+	var received time.Time
+	if n, e := strconv.ParseInt(raw, 10, 64); e == nil && n > 0 {
+		switch len(raw) {
+		case 10:
+			received = time.Unix(n, 0)
+		case 13:
+			received = time.UnixMilli(n)
+		}
+	} else {
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05", "2006-01-02T15:04:05", time.RFC1123Z} {
+			if t, e := time.ParseInLocation(layout, raw, mailZone); e == nil {
+				received = t
+				break
+			}
+		}
+	}
+	if received.IsZero() || received.After(now) {
+		received = m.archived
+	}
+	return !received.IsZero() && received.Before(now.Add(-mailLifetime))
+}
+func (s *inboxState) expire(now time.Time) {
+	s.Lock()
+	defer s.Unlock()
+	var ids []int64
+	for i := len(s.ids) - 1; i >= 0; i-- {
+		id := s.ids[i]
+		if expiredMail(s.items[id], now) {
+			ids = append(ids, id)
+		}
+	}
+	s.removeIDs(ids, "自动清理超过七天的归档")
+}
+
+// Caller holds the archive lock. Validate the complete selection before committing.
+func (s *inboxState) removeIDs(ids []int64, label string) int {
+	if len(ids) > 0 {
+		seen := map[int64]bool{}
+		for _, id := range ids {
+			if id <= 0 || seen[id] {
+				return 400
+			}
+			if _, ok := s.items[id]; !ok {
+				return 404
+			}
+			seen[id] = true
+		}
+		for _, id := range ids {
+			s.history.Deleted[id] = true
+		}
+		if s.saveHistory() != nil {
+			for _, id := range ids {
+				delete(s.history.Deleted, id)
+			}
+			s.record("删除失败，保留原邮件", len(ids))
+			return 500
+		}
+		for _, id := range ids {
+			delete(s.items, id)
+			s.changed(id, true)
+			s.retryUnlink[id] = true
+		}
+		s.record(label, len(ids))
+	}
+	for id := range s.retryUnlink {
+		if err := os.Remove(filepath.Join(dir, s.filename(id))); err == nil || os.IsNotExist(err) {
+			delete(s.retryUnlink, id)
+		}
+	}
+	if len(s.retryUnlink) > 0 {
+		s.record("清理文件待重试", len(s.retryUnlink))
+	}
+	return 200
 }
