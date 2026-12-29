@@ -515,7 +515,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.8",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.9",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -612,7 +612,7 @@ open class Main:ComponentActivity(){
      val info=listState.layoutInfo
      val overflow=row.offset+row.size+info.afterContentPadding-info.viewportEndOffset
      if(overflow>0)listState.animateScrollToItem(row.index)
-    }else if(listState.layoutInfo.totalItemsCount>=3)listState.animateScrollToItem(2)
+    }else if(listState.layoutInfo.totalItemsCount>=2)listState.animateScrollToItem(1)
    }
   }
   Scaffold(containerColor=Color.Transparent,modifier=Modifier.imePadding(),bottomBar={
@@ -723,13 +723,13 @@ open class Main:ComponentActivity(){
        if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
       }
       if(tab==1&&emailMode)MailButton("",all.filter{it.optLong("trash")==0L}.map{mailbox(it)}.filter{it.isNotBlank()}.distinct().sorted())
-      else LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){
+      else LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)8.dp else 14.dp)){
        if(tab==1)item("quickToken"){QuickToken(tick,all)}
        if(tab==2){
         item{
          Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
           repeat(4){drawCircle(Color.White.copy(.16f),radius=(62+it*24).dp.toPx(),center=Offset(this.size.width*.94f,0f),style=Stroke(1.dp.toPx()))}
-         }.padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+         }.padding(if(naming)12.dp else 20.dp),verticalArrangement=Arrangement.spacedBy(if(naming)6.dp else 14.dp)){
           Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
            Glyph("KeyRound",19,Color.White)
            Text("随机密码",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Medium)
@@ -741,7 +741,7 @@ open class Main:ComponentActivity(){
           }
          }
         }
-        item{
+        if(!naming)item{
          Panel{
           Column(Modifier.padding(horizontal=18.dp,vertical=12.dp)){
            Row{Text("密码长度",Modifier.weight(1f));Text(size.toString(),color=accent,fontWeight=FontWeight.Bold)}
@@ -986,7 +986,8 @@ open class Main:ComponentActivity(){
      Glyph("Search",17,subdued)
      BasicTextField(searchText,{searchText=it},Modifier.weight(1f).padding(horizontal=8.dp),singleLine=true,
       textStyle=MaterialTheme.typography.bodyMedium.copy(color=LocalContentColor.current),cursorBrush=SolidColor(accent),
-      keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search,autoCorrectEnabled=false),
+      visualTransformation=if(revealed)VisualTransformation.None else PasswordVisualTransformation(),
+      keyboardOptions=KeyboardOptions(keyboardType=if(revealed)KeyboardType.Text else KeyboardType.Password,imeAction=ImeAction.Search,autoCorrectEnabled=false),
       keyboardActions=KeyboardActions(onSearch={applyTerm(searchText)}),
       decorationBox={field->if(searchText.isEmpty())Text("搜索地址、主题或验证码",fontSize=13.sp,color=subdued);field()})
      if(searchText.isNotEmpty()||term.isNotEmpty())IconButton(onClick={applyTerm("")}){Glyph("X",16,subdued)}
@@ -1326,7 +1327,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.8",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.9",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

@@ -589,7 +589,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.8").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.9").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -1106,7 +1106,10 @@ struct MailPanel:View{
   VStack(spacing:10){
    HStack{
     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-    TextField("收件人、发件人、主题或验证码",text:$filterMail).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).onSubmit(applyTerm)
+    Group {
+     if v.shown { TextField("收件人、发件人、主题或验证码",text:$filterMail) }
+     else { SecureField("搜索归档邮件",text:$filterMail) }
+    }.autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).onSubmit(applyTerm)
     if !filterMail.isEmpty || !term.isEmpty{Button{filterMail="";applyTerm()}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}}
     Button("搜索",action:applyTerm).frame(minHeight:42)
    }.padding(.horizontal,12).panel()
