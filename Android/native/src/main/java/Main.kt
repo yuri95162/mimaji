@@ -515,7 +515,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.6",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.7",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -866,6 +866,10 @@ open class Main:ComponentActivity(){
  }
  @Composable private fun Inbox(address:String,addresses:List<String>){
   val shared=address.isBlank()
+  var term by remember{mutableStateOf("")}
+  var searchText by remember{mutableStateOf("")}
+  var picking by remember{mutableStateOf(false)}
+  var picks by remember{mutableStateOf(setOf<String>())}
   var removing by remember{mutableStateOf("")}
   var input by remember{mutableStateOf(address)}
   var query by remember{mutableStateOf(address)}
@@ -881,7 +885,7 @@ open class Main:ComponentActivity(){
   suspend fun fetch(id:String?=null):JSONObject{
    val page=if(more)"before="+Uri.encode(next) else "since="+Uri.encode(revision)
    val path=if(shared)"/api/inbox"+(if(id==null)"?limit=30&"+page else "/detail?id="+Uri.encode(id)) else "/api/mailcode"+(if(id==null)"" else "/detail")+"?e="+Uri.encode(query.trim())+(if(id==null)"" else "&id="+Uri.encode(id))
-   val j=JSONObject(request(path).body)
+   val j=JSONObject(if(shared&&id==null&&term.isNotBlank())request("/api/inbox/search?limit=30&"+page,term).body else request(path).body)
    check(j.optBoolean("ok",true)){"邮件服务不可用"}
    return j
   }
@@ -899,6 +903,7 @@ open class Main:ComponentActivity(){
       val ids=List(removed.length()){removed.getLong(it)}.toSet()
       if(received.isNotEmpty()||ids.isNotEmpty())messages=(received+messages).filterNot{it.optLong("id") in ids}.distinctBy{it.optLong("id")}.sortedByDescending{it.optLong("id")}
      }else messages=received
+     if(picks.isNotEmpty())picks=picks.intersect(messages.map{it.text("id")}.toSet())
      if(!more)revision=j.text("revision")
      if(more||!delta)next=j.text("next")
      more=false
@@ -924,10 +929,10 @@ open class Main:ComponentActivity(){
    }catch(e:CancellationException){throw e}catch(e:Exception){body="无法读取邮件"}
   }
   val manager=androidx.compose.ui.platform.LocalFocusManager.current
-  if(removing.isNotEmpty())AlertDialog(onDismissRequest={removing=""},title={Text("从 NAS 删除此邮件？")},text={Text("所有设备将同步移除此邮件。")},confirmButton={
+  if(removing.isNotEmpty())AlertDialog(onDismissRequest={removing=""},title={Text("从 NAS 删除 "+removing.split(",").size+" 封邮件？")},text={Text("所有设备同步移除，原邮箱不受影响。")},confirmButton={
    TextButton(onClick={
     val id=removing;removing=""
-    runJob{request("/api/inbox/delete?id="+Uri.encode(id),"");detail="";more=false;retry++;message="邮件已删除"}
+    runJob{request("/api/inbox/batch-delete",JSONArray(id.split(",").map{it.toLong()}).toString());picks=emptySet();picking=false;detail="";more=false;revision="";retry++;message="邮件已删除"}
    }){Text("删除",color=MaterialTheme.colorScheme.error)}
   },dismissButton={TextButton(onClick={removing=""}){Text("取消")}})
   fun lookup(value:String){
@@ -968,6 +973,29 @@ open class Main:ComponentActivity(){
      Text(status,fontSize=13.sp,color=subdued)
     }
    }
+   if(shared){
+    fun applyTerm(value:String){
+     searchText=value;term=value.trim();manager.clearFocus();detail="";revision="";next="";more=false;messages=emptyList();picks=emptySet();retry++
+    }
+    Row(Modifier.fillMaxWidth().background(subdued.copy(.09f),RoundedCornerShape(15.dp)).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+     Glyph("Search",17,subdued)
+     BasicTextField(searchText,{searchText=it},Modifier.weight(1f).padding(horizontal=8.dp),singleLine=true,
+      textStyle=MaterialTheme.typography.bodyMedium.copy(color=LocalContentColor.current),cursorBrush=SolidColor(accent),
+      keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search,autoCorrectEnabled=false),
+      keyboardActions=KeyboardActions(onSearch={applyTerm(searchText)}),
+      decorationBox={field->if(searchText.isEmpty())Text("搜索地址、主题或验证码",fontSize=13.sp,color=subdued);field()})
+     if(searchText.isNotEmpty()||term.isNotEmpty())IconButton(onClick={applyTerm("")}){Glyph("X",16,subdued)}
+     TextButton(onClick={applyTerm(searchText)}){Text("搜索")}
+    }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+     if(picking){
+      TextButton(onClick={picks=messages.take(200).map{it.text("id")}.toSet()}){Text(if(messages.size>200)"选前 200 封" else "全选已加载")}
+      TextButton(enabled=picks.isNotEmpty(),onClick={removing=picks.joinToString(",")}){Text("删除 "+picks.size,color=MaterialTheme.colorScheme.error)}
+     }else Text("NAS 归档保留 7 天",color=subdued,fontSize=13.sp)
+     Spacer(Modifier.weight(1f))
+     TextButton(onClick={picking=!picking;picks=emptySet()}){Text(if(picking)"取消" else "选择")}
+    }
+   }
    Text("收件箱",Modifier.padding(start=6.dp),fontSize=17.sp,fontWeight=FontWeight.Bold)
    if(messages.isEmpty())Panel{
     Column(Modifier.fillMaxWidth().padding(vertical=42.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -980,6 +1008,7 @@ open class Main:ComponentActivity(){
     Column(Modifier.fillMaxWidth().padding(17.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
      val code=m.text("code")
      val id=m.text("id")
+     if(picking)TextButton(onClick={if(id in picks)picks=picks-id else if(picks.size<200)picks=picks+id}){Text(if(id in picks)"✓ 已选" else "○ 选择")}
      if(code.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically){
       Text(if(revealed)code else "••••••",Modifier.weight(1f),fontSize=29.sp,fontWeight=FontWeight.Bold,color=accent,letterSpacing=2.sp)
       TextButton(onClick={copy(code);status="验证码已复制"}){Text("复制")}
@@ -1292,7 +1321,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.6",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.7",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

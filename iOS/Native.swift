@@ -577,7 +577,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.6").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.7").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -992,6 +992,10 @@ struct MailPanel:View{
  @State private var messages:[Row]=[]
  @State private var configured=true
  @State private var removing=""
+ @State private var filterMail=""
+ @State private var term=""
+ @State private var selecting=false
+ @State private var picks=Set<String>()
  @State private var deleting=""
  var allMail:Bool{address.isEmpty}
  @State private var revision=""
@@ -1010,7 +1014,8 @@ struct MailPanel:View{
   let encoded=(q.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B")
   let token=loadingMore ? "&before="+next : "&since="+revision
   let path=allMail ? "/api/inbox"+(id.map{"/detail?id="+$0} ?? "?limit=30"+token) : "/api/mailcode"+(id==nil ? "":"/detail")+"?"+encoded
-  let (data,_)=try await v.send(path)
+  let searching=allMail && id==nil && !term.isEmpty
+  let (data,_)=try await v.send(searching ? "/api/inbox/search?limit=30"+token:path,body:searching ? Data(term.utf8):nil)
   try Task.checkCancellation()
   guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,obj["ok"] as? Bool != false else{throw Issue("邮件服务不可用")}
   return obj
@@ -1042,6 +1047,7 @@ struct MailPanel:View{
      if more || obj["delta"] as? Bool != true{next=obj.str("next")}
      loadingMore=false
     }else{messages=rows}
+    if allMail{picks.formIntersection(messages.map{String(describing:$0["id"] ?? "")})}
     let offline=obj["offline"] as? Bool == true
     if !offline{lastSuccess=Date().formatted(date:.omitted,time:.standard)}
     let total=(obj["total"] as? Int) ?? messages.count
@@ -1059,6 +1065,7 @@ struct MailPanel:View{
   let code=(row["code"] as? NSNumber)?.stringValue ?? row.str("code")
   let id=String(describing:row["id"] ?? "")
   VStack(alignment:.leading,spacing:8){
+   if selecting{Button{if picks.contains(id){picks.remove(id)}else if picks.count<200{picks.insert(id)}}label:{Label(picks.contains(id) ? "已选":"选择",systemImage:picks.contains(id) ? "checkmark.circle.fill":"circle").frame(minHeight:36)}}
    if !code.isEmpty{
     HStack{
      Text(v.shown ? code:"••••••").font(.system(size:30,weight:.bold,design:.rounded).monospacedDigit()).tracking(2).foregroundStyle(Color.accentColor).minimumScaleFactor(0.65).lineLimit(1)
@@ -1078,6 +1085,28 @@ struct MailPanel:View{
     }
    }
   }.padding(.vertical,6)
+ }
+ func applyTerm(){
+  term=filterMail.trimmingCharacters(in:.whitespacesAndNewlines)
+  detail="";revision="";next="";loadingMore=false;messages=[];picks.removeAll();retry+=1
+ }
+ var mailTools:some View{
+  VStack(spacing:10){
+   HStack{
+    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+    TextField("收件人、发件人、主题或验证码",text:$filterMail).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).onSubmit(applyTerm)
+    if !filterMail.isEmpty || !term.isEmpty{Button{filterMail="";applyTerm()}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}}
+    Button("搜索",action:applyTerm).frame(minHeight:42)
+   }.padding(.horizontal,12).panel()
+   HStack{
+    if selecting{
+     Button(messages.count>200 ? "选前 200 封":"全选已加载"){picks=Set(messages.prefix(200).map{String(describing:$0["id"] ?? "")})}
+     Spacer()
+     Button("删除 "+String(picks.count),role:.destructive){removing=picks.sorted().joined(separator:",")}.disabled(picks.isEmpty)
+    }else{Text("NAS 归档保留 7 天").font(.footnote).foregroundStyle(.secondary);Spacer()}
+    Button(selecting ? "取消":"选择"){selecting.toggle();picks.removeAll()}.frame(minHeight:40)
+   }.padding(.horizontal,6)
+  }
  }
  var addresses:[String]{Array(Set(v.entries.filter{!$0.deleted}.map{$0.mailbox}.filter{!$0.isEmpty})).sorted()}
  var compose:some View{
@@ -1112,6 +1141,7 @@ struct MailPanel:View{
      Spacer()
      Button{loadingMore=false;retry+=1}label:{Label("刷新",systemImage:"arrow.clockwise").frame(minWidth:76,minHeight:40)}.buttonStyle(.bordered)
     }.padding(16).panel()
+    mailTools
    }else{compose}
    Text("收件箱").font(.headline).padding(.leading,5)
    if messages.isEmpty{
@@ -1125,11 +1155,16 @@ struct MailPanel:View{
     ForEach(messages.indices,id:\.self){i in message(messages[i]).frame(maxWidth:.infinity,alignment:.leading).padding(16).panel()}
    }
    if allMail && !next.isEmpty{Button(loadingMore ? "加载中…":"加载更多"){loadingMore=true;retry+=1}.disabled(loadingMore).frame(minHeight:44)}
-  }.confirmationDialog("从 NAS 删除此邮件？",isPresented:Binding(get:{!removing.isEmpty},set:{if !$0{removing=""}}),titleVisibility:.visible,presenting:removing.isEmpty ? nil:removing){ id in
+  }.confirmationDialog("从 NAS 删除 "+String(removing.split(separator:",").count)+" 封邮件？原邮箱不受影响。",isPresented:Binding(get:{!removing.isEmpty},set:{if !$0{removing=""}}),titleVisibility:.visible,presenting:removing.isEmpty ? nil:removing){ id in
    Button("删除邮件",role:.destructive){deleting=id}
   }.task(id:deleting){
    if !deleting.isEmpty{
-    do{_=try await v.send("/api/inbox/delete?id="+deleting,body:Data());detail="";loadingMore=false;retry+=1}
+    do{
+     let ids=deleting.split(separator:",").compactMap{Int64($0)}
+     guard !ids.isEmpty else{throw Issue("未选择邮件")}
+     _=try await v.send("/api/inbox/batch-delete",body:JSONEncoder().encode(ids))
+     detail="";loadingMore=false;picks.removeAll();selecting=false;revision="";retry+=1
+    }
     catch{status="删除失败，请重试"}
     deleting=""
    }
