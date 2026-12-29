@@ -64,6 +64,12 @@ s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synth
 # Only the isolated sample build permits screenshots.
 s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
 s=s.replace('host="https://nas.example.com";readOnly=false','host="https://nas.example.com";tag="synthetic";readOnly=false').replace('val r=try{request("/api/vault",next.toString(),base)}','check(decrypt(next,k).rows().size==8);db=data;done();message="已保存";return;val r=try{request("/api/vault",next.toString(),base)}')
+s=s.replace('   val page=if(more)', '''   if(shared && id==null){
+    val a=JSONArray()
+    for(i in 1..2)a.put(JSONObject().put("id",i).put("subject","登录验证码").put("from","Example").put("to","demo@example.org").put("code","123456"))
+    return JSONObject().put("ok",true).put("configured",true).put("items",a)
+   }
+   val page=if(more)''')
 p.write_text(s)
 PY
 gradle assembleDebug --max-workers=3
@@ -86,6 +92,23 @@ for i in 0 1 2 3 detail edit gate unlock;do
  fi
  sleep 4
  adb exec-out screencap -p > "$RUNNER_TEMP/shots/$i.png"
+ if [ "$i" == 1 ];then
+  python3 - <<'PY'
+import subprocess,re,xml.etree.ElementTree as ET,time,os
+def tap(text):
+ subprocess.run(["adb","shell","uiautomator","dump","/sdcard/ui.xml"],check=True)
+ tree=ET.fromstring(subprocess.check_output(["adb","exec-out","cat","/sdcard/ui.xml"]))
+ el=next(n for n in tree.iter() if n.get("text")==text)
+ x,y,r,b=map(int,re.findall(r"\d+",el.get("bounds")))
+ subprocess.run(["adb","shell","input","tap",str((x+r)//2),str((y+b)//2)],check=True)
+ time.sleep(2)
+tap("邮箱收件")
+tap("选择")
+tap("全选已加载")
+with open(os.path.join(os.environ["RUNNER_TEMP"],"shots","mail.png"),"wb") as f:
+ subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
+PY
+ fi
  if [ "$i" == 0 ];then
   timeout 10 adb logcat -d -s MMJ:I AndroidRuntime:E | tee result.log
   grep -q DECRYPT_OK result.log

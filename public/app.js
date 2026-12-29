@@ -516,7 +516,7 @@ function drawInbox(){
   $('#records').innerHTML='<div id="inboxPage" data-hidden="'+isHidden()+'">'+
     '<div class="mailCompose"><div class="row mailTop">'+I('Envelope',21)+'<strong class="grow clip">全部收件地址</strong>'+
     btn('refreshMail','RefreshCw','刷新邮件','ib')+'</div><p id="mailStatus" role="status"></p></div>'+
-    '<h2>收件箱</h2><small>NAS 归档超过 7 天自动删除，原邮箱不受影响</small><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
+    '<div class="archiveTitle"><h2>收件箱</h2><small>NAS 归档保留 7 天</small></div><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
   const address=requestedMailbox;requestedMailbox='';queryMail(address);
 }
 function queryMail(address="",term="") {
@@ -525,6 +525,7 @@ function queryMail(address="",term="") {
   const view=$('#inboxPage');
   if(!view||!db||document.hidden)return;
   mailboxViews.set(view,address);
+  view.querySelector('.archiveTitle small').hidden=!!address;
   view.querySelector('[data-a=allMail]')?.remove();
   if(address)view.querySelector('.mailTop').insertAdjacentHTML('beforeend',action('allMail','全部','quiet'));
   $('#inboxPage .mailTop strong').textContent=address?(isHidden()?'••••••':address):'全部收件地址';
@@ -538,11 +539,15 @@ function queryMail(address="",term="") {
   let picking=false;
   const picked=new Set();
   view.querySelector('.archiveTools')?.remove();
+  view.querySelector('.archiveTitle .mailSelect')?.remove();
+  view.querySelector('.archiveTitle').classList.remove('choosing');
   if(!address){
     const tools=document.createElement('div');
     tools.className='archiveTools';
     tools.innerHTML='<div class="mailFind">'+I('Search',17)+'<input type="search" maxlength="180" autocomplete="off" placeholder="搜索地址、主题或验证码" aria-label="搜索归档邮件"><button type="button">搜索</button></div><div class="mailSelect"></div>';
     view.querySelector('.mailCompose').after(tools);
+    const title=view.querySelector('.archiveTitle');
+    const actions=tools.querySelector('.mailSelect');title.append(actions);
     const field=tools.querySelector('input');
     field.value=term;
     const find=()=>queryMail('',field.value.trim());
@@ -550,7 +555,8 @@ function queryMail(address="",term="") {
     field.onsearch=()=>{if(term&&!field.value)find()};
     tools.querySelector('button').onclick=find;
     panel.tools=()=>{
-      const area=tools.querySelector('.mailSelect');
+      const area=actions;
+      title.classList.toggle('choosing',picking);
       area.replaceChildren();
       function button(label,fn,danger=false){
         const el=document.createElement('button');el.type='button';el.textContent=label;el.onclick=fn;
@@ -632,7 +638,7 @@ function queryMail(address="",term="") {
       (code ? '<strong class="mono">'+(hidden?'••••••':esc(code))+'</strong>':'未识别到验证码')+
       '</div>'+(code?action('copyMail','复制','secondary','Copy',String(i)):'')+'</div>'+
       (hidden?'':meta+
-       (m.id!=null?action('mailDetail','查看详情','quiet','',String(i))+'<div class="mailBody" hidden></div>'+(address?'':action('deleteMail','删除邮件','quiet danger','Trash2',String(m.id))):''))+'</article>';
+       (m.id!=null?action('mailDetail','查看详情','quiet','',String(i))+'<div class="mailBody" hidden></div>'+(address||picking?'':action('deleteMail','删除邮件','quiet danger','Trash2',String(m.id))):''))+'</article>';
   }
   async function poll(append=false) {
     clearTimeout(panel.timer);
