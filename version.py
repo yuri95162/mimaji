@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import re
+import plistlib
 
 ROOT = Path(__file__).resolve().parent
 
@@ -25,6 +26,8 @@ def main():
         "public/app.js": "密码集 ",
         "public/navigation.js": "密码集 ",
         "public/views.js": "个人版 · ",
+        "compose.test.yaml": "image: mimaji-test:",
+        ".github/workflows/test-115.yml": "Test NAS amd64 ",
         "compose.yaml": "image: mimaji:",
         "Dockerfile": 'org.opencontainers.image.version="',
         "README.md": "# 密码集 ",
@@ -35,7 +38,21 @@ def main():
         content = path.read_text(encoding="utf8")
         if content.count(marker + version) != 1:
             raise SystemExit(f"Expected {marker}{version} once in {name}")
-        edits[path] = content.replace(version, new)
+        updated = content.replace(marker + version, marker + new, 1)
+        if name in ("README.md", ".github/workflows/test-115.yml"):
+            # Only change active image, archive and section references.
+            for prefix in ("mimaji:", "mimaji-test:", "mimaji-", "mimaji-test-", "## 测试版 ", "## "):
+                updated = updated.replace(prefix + version, prefix + new)
+        edits[path] = updated
+    mobile = plistlib.loads((ROOT / "iOS/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    major, minor, patch = map(int, mobile.split("."))
+    gradle = (ROOT / "Android/native/build.gradle").read_text(encoding="utf8")
+    code = major * 10000 + minor * 100 + patch
+    if f"versionName '{mobile}'" not in gradle or f"versionCode {code}\n" not in gradle:
+        raise SystemExit("Android and iOS release metadata disagree")
+    for filename in ("iOS/Native.swift", "iOS/Mimaji.swift", "Android/native/src/main/java/Main.kt"):
+        if mobile not in (ROOT / filename).read_text(encoding="utf8"):
+            raise SystemExit(f"Expected mobile version {mobile} in {filename}")
     if args.next:
         edits[ROOT / "VERSION"] = new + "\n"
         for path, content in edits.items():

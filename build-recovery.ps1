@@ -1,4 +1,6 @@
 $ErrorActionPreference="Stop"
+$goversion=go env GOVERSION
+if ($LASTEXITCODE -ne 0 -or $goversion -notmatch '^go(\d+\.\d+)' -or [version]$Matches[1] -lt [version]'1.24') {throw "Go 1.24 or later is required"}
 $dest=Join-Path $PSScriptRoot "recovery-windows"
 New-Item -Path $dest -ItemType Directory -Force | Out-Null
 $engine=Join-Path $dest "recovery.exe"

@@ -206,6 +206,10 @@ const input = (id, title, value = '', placeholder = '', type = 'text', extra = '
 const val = (k) => $('#' + k).value;
 const select = (k, title, arr, v) =>
   `<label class="input"><span>${esc(title)}</span><div><select id="${k}">${arr.map(([id, t]) => `<option value="${esc(id)}" ${id == v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>`;
+async function vaultVersion(body) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
+  return '"' + Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('') + '"';
+}
 async function request(path = 'vault', method = 'GET', body, headers = {}, signal) {
   let res;
   if(/^(inbox|mailcode)(?:[/?]|$)/.test(path)){
@@ -222,6 +226,10 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
     });
   } catch {
     throw Error('无法连接 NAS，请检查网络后重试');
+  }
+  if (path==='vault' && method==='PUT' && (res.ok || res.status===304)) {
+    if (res.status!==204 || res.headers.get('ETag')!==await vaultVersion(body))
+      throw Error('未能确认保存结果，请核查密码库');
   }
   if (!res.ok && res.status !== 304)
     throw Object.assign(
@@ -249,7 +257,7 @@ function gate(stage = 'connect', error = '') {
  ${blocked ? info('当前连接不支持安全加密。请在 NAS 上配置受信任的 HTTPS 反向代理。') : retry ? '' : input('master', connect ? '设备访问码' : '主密码', '', create ? '至少 12 个字符' : connect ? '数据目录中的 access.txt' : '输入主密码', 'password')}
  ${create ? input('repeat', '确认主密码', '', '再次输入主密码', 'password') + info('主密码只在本机使用，遗忘后无法找回。创建后可导入钥集旧版。') : ''}
  <div class="error">${esc(error)}</div>${blocked ? '' : action(retry ? 'retry' : 'submit', retry ? '重新连接' : connect ? '连接 NAS' : create ? '创建密码库' : '解锁', 'primary wide', retry ? 'RefreshCw' : connect ? 'ArrowRight' : 'LockKeyhole', stage)}
- ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.4</small></main>`;
+ ${action('demo', '浏览演示库', 'quiet wide', 'LayoutGrid')}<small>密码集 1.2.5</small></main>`;
   if (!mobile.matches) $('#master')?.focus();
 }
 async function boot() {
@@ -325,7 +333,7 @@ function start(data, k, s, t, example = false) {
   draw();
   const sessionEpoch=epoch;
   if(!demo)request('backups').then(res=>res.json()).then(status=>{
-    if(epoch===sessionEpoch&&status.failed)toast('自动备份异常 · '+status.summary);
+    if(epoch===sessionEpoch&&(status.failed||status.warning))toast('自动备份异常 · '+status.summary);
   }).catch(()=>{});
 }
 function lock() {
@@ -366,9 +374,9 @@ async function upload(box, expected, token) {
     // A timeout does not tell us whether the server committed the write.
     try {
       const check = await request('vault');
-      const saved = await check.json();
-      if (check.headers.get('ETag') && saved.format === box.format &&
-          saved.ct === box.ct && saved.salt === box.salt && saved.iv === box.iv) return check;
+      const body = JSON.stringify(box);
+      if (check.status===200 && check.headers.get('ETag')===await vaultVersion(body) &&
+          await check.text()===body) return check;
     } catch {}
     throw error;
   }
@@ -484,7 +492,7 @@ let currentMail,requestedMailbox='';
 const mailboxViews=new WeakMap();
 function resumeMail(){
   const view=$('#inboxPage');
-  if(db&&!demo&&mode==='mail'&&view&&!document.hidden&&!sheet.open&&!currentMail)queryMail(mailboxViews.get(view)||'');
+  if(db&&!demo&&mode==='mail'&&view&&!document.hidden&&!sheet.open&&!currentMail)queryMail(...(mailboxViews.get(view)||[]));
 }
 function stopMail() {
   if (!currentMail) return;
@@ -519,14 +527,14 @@ function drawInbox(){
     '<div class="mailCompose"><div class="row mailTop">'+I('Envelope',21)+'<strong class="grow clip">全部收件地址</strong>'+
     btn('refreshMail','RefreshCw','刷新邮件','ib')+'</div><p id="mailStatus" role="status"></p></div>'+
     '<div class="archiveTitle"><h2>收件箱</h2><small>NAS 归档保留 7 天</small></div><div id="mailResult"></div><button type="button" class="secondary" hidden id="mailMore" data-a="moreMail">加载更多</button></div>';
-  const address=requestedMailbox;requestedMailbox='';queryMail(address);
+  const context=requestedMailbox?[requestedMailbox]:mailboxViews.get(old)||[];requestedMailbox='';queryMail(...context);
 }
 function queryMail(address="",term="") {
   if(demo)return toast('请先连接你的私人密码库');
   stopMail();
   const view=$('#inboxPage');
   if(!view||!db||document.hidden)return;
-  mailboxViews.set(view,address);
+  mailboxViews.set(view,[address,term]);
   view.querySelector('.archiveTitle small').hidden=!!address;
   view.querySelector('[data-a=allMail]')?.remove();
   if(address)view.querySelector('.mailTop').insertAdjacentHTML('beforeend',action('allMail','全部','quiet'));
@@ -551,6 +559,8 @@ function queryMail(address="",term="") {
     const title=view.querySelector('.archiveTitle');
     const actions=tools.querySelector('.mailSelect');title.append(actions);
     const field=tools.querySelector('input');
+    if(isHidden())field.type='password';
+    field.spellcheck=false;
     field.value=term;
     const find=()=>queryMail('',field.value.trim());
     field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.stopPropagation();find()}};

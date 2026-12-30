@@ -1,7 +1,7 @@
 name: 跨端数据回归
 on:
   push:
-    branches: [main]
+    branches: [main, 'test/1.2.5-mobile-2.1.9']
   pull_request:
     branches: [main]
 permissions:
@@ -15,7 +15,44 @@ jobs:
         with:
           persist-credentials: false
       - run: |
+          python3 version.py
           MIMAJI_FAULT_TEST=1 go test -race -timeout 12m main.go main_test.go storage_test.go main_load_test.go soak_test.go
           go test recovery.go recovery_test.go
           node review.test.mjs
           node inbox.test.mjs
+          docker build --platform linux/amd64 -t mimaji:ci .
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: gradle -p Android/native assembleRelease -x lintVitalRelease --max-workers=3
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: android-unsigned
+          path: Android/native/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cd iOS && bash build.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/test/')
+        with:
+          name: ios-unsigned
+          path: iOS/*.ipa
+          if-no-files-found: error
+          retention-days: 7

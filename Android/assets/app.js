@@ -196,6 +196,10 @@ const input = (id, title, value = '', placeholder = '', type = 'text', extra = '
 const val = (k) => $('#' + k).value;
 const select = (k, title, arr, v) =>
   `<label class="input"><span>${esc(title)}</span><div><select id="${k}">${arr.map(([id, t]) => `<option value="${esc(id)}" ${id == v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></label>`;
+async function vaultVersion(body) {
+  const digest = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
+  return '"' + Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('') + '"';
+}
 async function request(path = 'vault', method = 'GET', body, headers = {}) {
   let res;
   try {
@@ -208,6 +212,10 @@ async function request(path = 'vault', method = 'GET', body, headers = {}) {
     });
   } catch {
     throw Error('无法连接 NAS，请检查网络后重试');
+  }
+  if (path==='vault' && method==='PUT' && (res.ok || res.status===304)) {
+    if (res.status!==204 || res.headers.get('ETag')!==await vaultVersion(body))
+      throw Error('未能确认保存结果，请核查密码库');
   }
   if (!res.ok && res.status !== 304)
     throw Object.assign(
@@ -359,9 +367,9 @@ async function upload(box, expected, token) {
     // A timeout does not tell us whether the server committed the write.
     try {
       const check = await request('vault');
-      const saved = await check.json();
-      if (check.headers.get('ETag') && saved.format === box.format &&
-          saved.ct === box.ct && saved.salt === box.salt && saved.iv === box.iv) return check;
+      const body = JSON.stringify(box);
+      if (check.status===200 && check.headers.get('ETag')===await vaultVersion(body) &&
+          await check.text()===body) return check;
     } catch {}
     throw error;
   }

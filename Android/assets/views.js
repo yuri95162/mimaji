@@ -166,7 +166,7 @@ function detail() {
     return;
   }
   let d = cur();
-  const top = `<div class="toolbar">${btn('back', 'ChevronLeft', '返回', 'ib mob')}<button id="sync" data-a="sync"></button><div class="grow"></div>${privacyButton()}
+  const top = `<div class="toolbar">${btn('back', 'ChevronLeft', '返回', 'ib mob')}<button id="sync" data-a="sync" aria-label="同步密码库"></button><div class="grow"></div>${privacyButton()}
  ${d ? (d.trash ? action('restore', '恢复', 'pill', 'RotateCcw') + btn('erase', 'Trash2', '永久删除', 'ib danger') : btn('fav', 'Star', d.fav ? '取消收藏' : '收藏', 'ib glass ' + (d.fav ? 'star' : '')) + action('edit', '编辑', 'pill glass', 'Pencil') + btn('more', 'Ellipsis', '更多操作', 'ib glass')) : ''}</div>`;
   $('#detail').innerHTML = top + '<div id="scroll"></div>';
   statusBar();
@@ -184,7 +184,7 @@ function detail() {
   let extraNote = field(d, 'note', '备注', d.kind === '安全笔记');
   let refs = d.refs.map((x, i) => field(d, 'refs' + i, x.name, x.secret !== false)).join('');
   if (d.legacyRaw) refs = field(d, 'legacyRaw', '原始信息', true) + refs;
-  let tags = [
+  let tags = isHidden()?[]:[
     d.group,
     ...d.tags.split(/[,，]/),
     d.kind !== types[0] ? d.kind : '',

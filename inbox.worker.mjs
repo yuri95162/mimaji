@@ -22,7 +22,7 @@ export function extractCode(m){
         if(/^(?:19|20)\d{2}$/.test(code) && raw===after?.[1] &&
            !/^\s*(?:[:：]|is\b|为|是)/i.test(tail))continue
         if(/[a-z]/i.test(code)&&(!/^[A-Z0-9]{6,8}$/.test(code)||!/[A-Z]/.test(code)))continue
-        if(raw===after?.[1] && /^\s*(?:分钟|秒|小时|年|月|日|minutes?|seconds?|\d)/i.test(tail.slice(after[0].length)))continue
+        if(raw===after?.[1] && /^\s*(?:分钟|秒|小时|年|月|日|minutes?|seconds?|\d(?!\d{0,2}\s*(?:分钟|秒|小时|minutes?\b|seconds?\b|hours?\b)))/i.test(tail.slice(after[0].length)))continue
         return code
       }
     }

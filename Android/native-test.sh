@@ -63,7 +63,10 @@ s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synth
   key=k;db=data;''')
 # Only the isolated sample build permits screenshots.
 s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
-s=s.replace('host="https://nas.example.com";readOnly=false','host="https://nas.example.com";tag="synthetic";readOnly=false').replace('val r=try{request("/api/vault",next.toString(),base)}','check(decrypt(next,k).rows().size==8);db=data;done();message="已保存";return;val r=try{request("/api/vault",next.toString(),base)}')
+s=s.replace('host="https://nas.example.com";readOnly=false','host="https://nas.example.com";tag="synthetic";readOnly=false')
+anchor='  val r=try{\n   request("/api/vault",payload,base)'
+assert s.count(anchor)==1, "unexpected submit implementation"
+s=s.replace(anchor,'  check(decrypt(next,k).rows().size==8);db=data;done();message="已保存";return\n'+anchor)
 s=s.replace('   val page=if(more)', '''   if(shared && id==null){
     val a=JSONArray()
     for(i in 1..2)a.put(JSONObject().put("id",i).put("subject","登录验证码").put("from","Example").put("to","demo@example.org").put("code","123456"))

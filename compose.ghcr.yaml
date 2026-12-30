@@ -10,8 +10,12 @@ services:
       - no-new-privileges:true
     ports:
       - "127.0.0.1:17890:8080"
+    environment:
+      MIMAJI_DAILY: "${MIMAJI_DAILY:-0}"
     volumes:
+      - mimaji_backups:/backups
       - mimaji_data:/data
 volumes:
+  mimaji_backups: {}
   mimaji_data:
     name: mimaji_data

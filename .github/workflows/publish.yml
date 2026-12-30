@@ -83,6 +83,13 @@ jobs:
           mkdir -m 700 "$DOCKER_CONFIG"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io >/dev/null' EXIT
+          if result=$(docker manifest inspect "$IMAGE" 2>&1); then
+            echo "::error::版本已存在，请升版后发布"
+            exit 1
+          elif ! grep -Eqi 'manifest unknown|no such manifest' <<<"$result"; then
+            echo "::error::无法核实远端版本，停止发布"
+            exit 1
+          fi
           docker push "$IMAGE"
           docker push "$IMAGE_LATEST"
           {

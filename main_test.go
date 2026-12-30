@@ -711,7 +711,11 @@ func TestResumeDailyCopy(t *testing.T) {
 	now := time.Now()
 	b := sampleBox(7)
 	name := "vault-20250101-010203-abcdefghijkl.json"
-	state := dailyState{PendingLocal: &pendingCopy{name, tag(b), now.UnixMilli()}}
+	owner, err := backupIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := dailyState{Owner: owner, PendingLocal: &pendingCopy{name, tag(b), now.UnixMilli()}}
 	raw, _ := json.Marshal(state)
 	for file, data := range map[string][]byte{name: b, "schedule.json": raw, "dav.json": []byte(`{"Account":"fixture","Secret":"synthetic"}`)} {
 		if err := atomicAt(folder, file, data); err != nil {
@@ -763,7 +767,11 @@ func TestDailyDelayedRemoteVisibility(t *testing.T) {
 	now := time.Now()
 	b := sampleBox(8)
 	name := "Mimaji-20250101-010203-abcdefghij.json"
-	state := dailyState{PendingCloud: &pendingCopy{name, tag(b), now.UnixMilli()}}
+	owner, idErr := backupIdentity()
+	if idErr != nil {
+		t.Fatal(idErr)
+	}
+	state := dailyState{Owner: owner, PendingCloud: &pendingCopy{name, tag(b), now.UnixMilli()}}
 	raw, _ := json.Marshal(state)
 	if err := atomic("vault.json", b); err != nil {
 		t.Fatal(err)
@@ -815,5 +823,247 @@ func TestDailyDelayedRemoteVisibility(t *testing.T) {
 	}
 	if puts != 1 || gets != 3 {
 		t.Fatalf("gets=%d puts=%d", gets, puts)
+	}
+}
+
+func TestSharedBackupIsolation(t *testing.T) {
+	testSession(t)
+	defer publishBackup("off", nil, false)
+	a, b, volume := dir, t.TempDir(), t.TempDir()
+	defer func() { dir = a }()
+	now := time.Now()
+	for i := 0; i < 40; i++ {
+		for j, root := range []string{a, b} {
+			dir = root
+			if e := atomic("vault.json", sampleBox(byte(i+j+1))); e != nil {
+				t.Fatal(e)
+			}
+			dailyCheck(volume, false, "", now.Add(time.Duration(24*i+12*j)*time.Hour))
+			if backupReport.status.Failed {
+				t.Fatal(backupReport.status)
+			}
+		}
+	}
+	id, e := backupIdentity()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for j, path := range []string{volume, filepath.Join(volume, id)} {
+		files, e := filepath.Glob(filepath.Join(path, "vault-*.json"))
+		if e != nil || len(files) != 30 {
+			t.Fatalf("library %d: %d copies %v", j, len(files), e)
+		}
+		var state dailyState
+		raw, e := os.ReadFile(filepath.Join(path, "schedule.json"))
+		if e != nil || json.Unmarshal(raw, &state) != nil || state.Local != tag(sampleBox(byte(40+j))) || len(state.Digests) != 30 {
+			t.Fatal("unexpected rotation", j)
+		}
+	}
+}
+func TestBackupHistoryAudit(t *testing.T) {
+	testSession(t)
+	defer publishBackup("off", nil, false)
+	folder := t.TempDir()
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		if e := atomic("vault.json", sampleBox(byte(i+1))); e != nil {
+			t.Fatal(e)
+		}
+		dailyCheck(folder, false, "", now.Add(time.Duration(i)*24*time.Hour))
+	}
+	files, _ := filepath.Glob(filepath.Join(folder, "vault-*.json"))
+	if len(files) != 3 {
+		t.Fatal(files)
+	}
+	if e := os.Remove(files[0]); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(files[1], []byte("damaged"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	dailyCheck(folder, false, "", now.Add(49*time.Hour))
+	var s dailyState
+	raw, e := os.ReadFile(filepath.Join(folder, "schedule.json"))
+	if e != nil || json.Unmarshal(raw, &s) != nil || s.Warning == "" || len(s.Files) != 1 || s.Files[0] != filepath.Base(files[2]) {
+		t.Fatal(string(raw))
+	}
+	if _, e = os.Stat(files[1]); e != nil {
+		t.Fatal("damaged file should be preserved")
+	}
+}
+
+func TestLegacyBackupMigration(t *testing.T) {
+	testSession(t)
+	defer publishBackup("off", nil, false)
+	dest := t.TempDir()
+	legacy := []byte(`{"Files":["vault-20250101-010203-abcdefghijkl.json"]}`)
+	if e := atomicAt(dest, "schedule.json", legacy); e != nil {
+		t.Fatal(e)
+	}
+	if e := atomic("vault.json", sampleBox(7)); e != nil {
+		t.Fatal(e)
+	}
+	dailyCheck(dest, false, "", time.Now())
+	raw, e := os.ReadFile(filepath.Join(dest, "schedule.json"))
+	if e != nil || !bytes.Equal(raw, legacy) || !backupReport.status.Warning {
+		t.Fatal("legacy index modified or warning absent")
+	}
+	id, e := backupIdentity()
+	if e != nil {
+		t.Fatal(e)
+	}
+	files, e := filepath.Glob(filepath.Join(dest, id, "vault-*.json"))
+	if e != nil || len(files) != 1 {
+		t.Fatal(files, e)
+	}
+}
+
+func TestOfflineRetention(t *testing.T) {
+	testSession(t)
+	t.Setenv("MIMAJI_INBOX_TOKEN", "")
+	var s inboxState
+	if !prepareLocalInbox(&s, "example.org", time.Now()) {
+		t.Fatal("init")
+	}
+	batch := []letter{{ID: 7, To: "mail@example.org", Date: time.Now().UTC().Format(time.RFC3339)}}
+	if e := s.receive(batch); e != nil {
+		t.Fatal(e)
+	}
+	if !prepareLocalInbox(&s, "example.org", time.Now().Add(8*24*time.Hour)) || len(s.items) != 0 || !s.history.Deleted[7] {
+		t.Fatal("retention")
+	}
+	if e := s.receive(batch); e != nil || len(s.items) != 0 {
+		t.Fatal("replayed deleted mail", e)
+	}
+}
+func TestDomainRotation(t *testing.T) {
+	testSession(t)
+	var s inboxState
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	old := mailClient.Transport
+	defer func() { mailClient.Transport = old }()
+	for i, slot := range []string{"0", "1", "0"} {
+		mailClient.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("X-Inbox-Root") != "example.org" || r.Header.Get("X-Inbox-Slot") != slot {
+				t.Fatal("wrong domain slot")
+			}
+			if (i == 2) != (r.Header.Get("X-Inbox-Head") == "first") {
+				t.Fatal("cross-domain cursor")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(`{"ok":true,"domains":2,"head":"first","items":[]}`))}, nil
+		})
+		if !s.syncMail("fixture") {
+			t.Fatal("sync")
+		}
+	}
+}
+
+func TestCompactDeletionReplay(t *testing.T) {
+	testSession(t)
+	t.Setenv("MIMAJI_LEGACY_HISTORY", "")
+	var s inboxState
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	for i := int64(1); i <= 10000; i++ {
+		s.history.Deleted[2*i] = true
+	}
+	s.history.Deleted[9007199254740991] = true
+	if e := s.saveHistory(); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := os.ReadFile(filepath.Join(dir, "inbox.history"))
+	if e != nil || len(raw) > 15000 {
+		t.Fatal(len(raw), e)
+	}
+	var packed packedHistory
+	if json.Unmarshal(raw, &packed) != nil || len(packed.Deltas) == 0 {
+		t.Fatal("missing deltas")
+	}
+	packed.Deltas[0]++
+	broken, _ := json.Marshal(packed)
+	if _, _, e := decodeHistory(broken, "example.org"); e == nil {
+		t.Fatal("corrupt history accepted")
+	}
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.receive([]letter{{ID: 2, To: "a@example.org"}, {ID: 3, To: "a@example.org"}}); e != nil || len(s.items) != 1 || s.items[3].ID != 3 {
+		t.Fatal("replay", e)
+	}
+	t.Setenv("MIMAJI_LEGACY_HISTORY", "1")
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	raw, e = os.ReadFile(filepath.Join(dir, "inbox.history"))
+	var old archiveHistory
+	if e != nil || json.Unmarshal(raw, &old) != nil || len(old.Deleted) != 10001 || !old.Deleted[9007199254740991] {
+		t.Fatal("downgrade", e)
+	}
+	t.Log("legacy bytes", len(raw), "packed deltas", len(packed.Deltas))
+}
+
+func TestIncrementalDeletionHistory(t *testing.T) {
+	testSession(t)
+	t.Setenv("MIMAJI_LEGACY_HISTORY", "")
+	var s inboxState
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	for id := int64(1); id <= 1024; id++ {
+		s.history.Deleted[id] = true
+	}
+	if e := s.saveHistory(); e != nil {
+		t.Fatal(e)
+	}
+	path := filepath.Join(dir, "inbox.history")
+	read := func() []byte {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	checkpoint := read()
+	for _, id := range []int64{1200, 1100} {
+		if e := s.receive([]letter{{ID: id, To: "a@example.org"}}); e != nil {
+			t.Fatal(e)
+		}
+		if s.removeIDs([]int64{id}, "test") != 200 {
+			t.Fatal("remove")
+		}
+	}
+	journal := read()
+	if !bytes.HasPrefix(journal, checkpoint) || bytes.Count(journal, []byte{'\n'}) != 2 {
+		t.Fatal("checkpoint overwritten")
+	}
+	if e := s.load("example.org"); e != nil || !s.history.Deleted[1100] || !s.history.Deleted[1200] {
+		t.Fatal("lost markers", e)
+	}
+	if e := atomic("inbox.history", journal[:len(journal)-1]); e != nil {
+		t.Fatal(e)
+	}
+	var damaged inboxState
+	if damaged.load("example.org") == nil {
+		t.Fatal("accepted torn write")
+	}
+	if e := atomic("inbox.history", journal); e != nil {
+		t.Fatal(e)
+	}
+	var batch []int64
+	for id := int64(2000); id < 3022; id++ {
+		batch = append(batch, id)
+		s.history.Deleted[id] = true
+	}
+	if e := s.commitDeletions(batch); e != nil {
+		t.Fatal(e)
+	}
+	if bytes.Contains(read(), []byte{'\n'}) {
+		t.Fatal("no compaction")
+	}
+	if e := s.load("example.org"); e != nil || len(s.history.Deleted) != 2048 {
+		t.Fatal("checkpoint", e)
 	}
 }

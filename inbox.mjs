@@ -7,9 +7,17 @@ export async function mimajiInbox(request, env, helpers={}) {
   if(denied)return denied;
   const url=new URL(request.url);
   const after=Number(url.searchParams.get('after')||0);
-  const domain=String(env.MIMAJI_DOMAIN||'').toLowerCase();
+  const root=String(env.MIMAJI_DOMAIN||'').trim().toLowerCase();
+  const allowed=new Set(String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(s=>s.trim()));
+  if(!/^[a-z0-9.-]+$/.test(root)||!allowed.has(root))return fail(403);
+  if(request.headers.has('X-Inbox-Root')&&request.headers.get('X-Inbox-Root')!==root)return fail(409);
+  // One explicitly allowed domain per request keeps the upstream query budget bounded.
+  const domains=[root,...[...allowed].filter(d=>d.endsWith('.'+root)&&/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(d)).sort()];
+  const slot=Number(request.headers.get('X-Inbox-Slot')||0);
+  if(!Number.isSafeInteger(slot)||slot<0)return fail(400);
+  const domain=domains[slot%domains.length];
   if(!Number.isSafeInteger(after)||after<0)return fail(400);
-  if(!/^[a-z0-9.-]+$/.test(domain)||!String(env.ALLOW_DOMAINS||'').toLowerCase().split(',').map(s=>s.trim()).includes(domain))return fail(403);
+
   if(!await (helpers.checkRate||checkRate)(env,request.headers.get('cf-connecting-ip')||'unknown'))return fail(429);
   const valid=m=>{
     const parts=String(m?.toEmail||'').toLowerCase().split('@');
@@ -37,7 +45,8 @@ export async function mimajiInbox(request, env, helpers={}) {
     // New NAS builds recheck the newest page plus a rotating historical
     // window. Page order can shift, so compare the whole ID set, never max ID.
     const scan=Number(request.headers.get('X-Inbox-Scan'));
-    if(scan){
+    if(request.headers.has('X-Inbox-Scan')){
+      if(!/^\d+$/.test(request.headers.get('X-Inbox-Scan')))return fail(400);
       if(!Number.isSafeInteger(scan)||scan<2||scan>1000000)return fail(400);
       async function windowAt(num,known){
         let rows=await page(num,false,false,true);
@@ -49,7 +58,7 @@ export async function mimajiInbox(request, env, helpers={}) {
       const head=await windowAt(1,request.headers.get('X-Inbox-Head'));
       const window=head.full ? await windowAt(scan,request.headers.get('X-Inbox-Page')) : {items:[],key:'',full:false};
       const items=Array.from(new Map([...head.items,...window.items].map(m=>[m.id,m])).values());
-      return Response.json({ok:true,items,head:head.key,window:window.key,more:window.full},{headers});
+      return Response.json({ok:true,items,domains:domains.length,head:head.key,window:window.key,more:window.full},{headers});
     }
     // Retain the previous contract for older NAS binaries.
     const latest=await page(1,false,true);

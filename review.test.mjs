@@ -123,3 +123,28 @@ for(const root of ['public','Android/assets']){
  assert.equal(value('pass'),shown)
  console.log('PASS extension fields and multiline editor',root)
 }
+
+// An intermediary can answer a PUT without committing it to the vault.
+for (const root of ['public','Android/assets']) {
+  const app=readFileSync(root+'/app.js','utf8')
+  const start=app.indexOf('async function vaultVersion(')
+  const upload=app.indexOf('async function upload(')
+  assert.ok(start>=0 && upload>start)
+  let response
+  const api=vm.runInNewContext(app.slice(start,app.indexOf('function gate(',start))+
+    app.slice(upload,app.indexOf('\n}',upload)+2)+';({upload,vaultVersion})',{
+      TextEncoder,crypto:globalThis.crypto,AbortSignal,epoch:1,fetch:(_,opt)=>response(opt.method)
+    })
+  const box={format:'test',ct:'sample'},body=JSON.stringify(box)
+  const headers={ETag:await api.vaultVersion(body)}
+  for(const status of [200,201,202,304,204]){
+    response=method=>method==='PUT'?new Response(null,{status,headers:status===204?{ETag:'wrong'}:headers}):
+      new Response('{}',{headers})
+    await assert.rejects(api.upload(box,'old',1),/未能确认/)
+  }
+  response=()=>new Response(null,{status:204,headers})
+  assert.equal((await api.upload(box,'old',1)).status,204)
+  response=method=>method==='PUT'?new Response(null,{status:202,headers}):new Response(body,{headers})
+  assert.equal((await api.upload(box,'old',1)).status,200)
+  console.log('PASS strict vault acknowledgement and readback',root)
+}

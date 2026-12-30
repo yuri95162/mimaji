@@ -37,8 +37,15 @@ function withMailbox(fields, source, trim) {
   }
   return fields;
 }
-function linkedValues(){
-  return $$('#linkedRows .custom').map(n=>readField(n));
+function editorIcon(){
+  const saved=editorSource.d.icon;
+  return !$('#brandId').dataset.selected && saved && !Object.hasOwn(catalog,saved) ? saved : val('brandId');
+}
+function keepField(node){
+  return node.querySelector('textarea').value!=='' || originalFields.get(node)?.initial==='';
+}
+function linkedValues(keepEmpty=true){
+  return $$('#linkedRows .custom').filter(n=>keepEmpty||keepField(n)).map(n=>readField(n));
 }
 function maskEditor(){
   const hide=isHidden();
@@ -153,12 +160,12 @@ function edit(d = empty(), isNew = false) {
             : '';
       if(r.group!==base.group)checkGroupName(r.group);
       if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
-      r.icon = val('brandId');
+      r.icon = editorIcon();
       r.note = editorValue('note');
       r.pass = editorValue('pass');
-      r.refs=linkedValues().filter(x=>x.value);
+      r.refs=linkedValues(false);
       r.legacyRaw=editorValue('rawNote');
-      r.linkCleared=!r.link && !!(base.link||base.linkCleared||$('#link').dataset.edited);
+      r.linkCleared=!r.link && !!(base.link||base.linkCleared||editorSource.d.linkCleared||$('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
       need(r.platform||r.name, '请填写平台或名称');
       if (r.link && r.link !== base.link) {
@@ -170,10 +177,9 @@ function edit(d = empty(), isNew = false) {
         need(!existingToken(r.totp,r.uid),'此口令已保存，请在验证码页查看');
       }
       r.fields = $$('#customs .custom')
-        .map(n=>readField(n))
-        .filter((f) => f.value);
+        .filter(keepField).map(n=>readField(n));
       need(
-        r.fields.every((f) => f.name && f.value),
+        r.fields.every((f) => f.name || !f.value),
         '请补全自定义字段或移除空项',
       );
       need(!r.fields.some(f=>f.name==='取码邮箱'), '请使用上方的取码邮箱栏');
@@ -871,6 +877,6 @@ function rememberPassword(base,r){
       if (base.pass && base.pass !== r.pass)
         r.history = [{ name: date(now()) + ' 替换', value: base.pass, secret: true }, ...base.history].slice(
           0,
-          base.history.length>5 ? base.history.length+1 : 5,
+          Math.max(5,base.history.length),
         );
 }

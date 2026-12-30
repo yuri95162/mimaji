@@ -526,7 +526,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.8",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.9",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -619,17 +619,8 @@ open class Main:ComponentActivity(){
   LaunchedEffect(tab,query,filter,alphabetical){listState.scrollToItem(0)}
   val imeHeight=WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
   val naming=tab==2 && edit==null && current==null && imeHeight>0
-  LaunchedEffect(naming,imeHeight){
-   // Wait for the IME inset animation, then expose the whole name and Save row.
-   if(naming){
-    delay(190)
-    val row=listState.layoutInfo.visibleItemsInfo.firstOrNull{it.key=="generator-name"}
-    if(row!=null){
-     val info=listState.layoutInfo
-     val overflow=row.offset+row.size+info.afterContentPadding-info.viewportEndOffset
-     if(overflow>0)listState.animateScrollToItem(row.index)
-    }else if(listState.layoutInfo.totalItemsCount>=3)listState.animateScrollToItem(2)
-   }
+  LaunchedEffect(naming){
+   if(naming)listState.scrollToItem(0)
   }
   Scaffold(containerColor=Color.Transparent,modifier=Modifier.imePadding(),bottomBar={
    if(page.isEmpty()&&edit==null&&current==null&&!WindowInsets.isImeVisible){
@@ -653,7 +644,7 @@ open class Main:ComponentActivity(){
     Row(Modifier.fillMaxWidth().padding(top=10.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
      if(inner)Round("ChevronLeft","返回"){if(!busy)back()}
      Text(when{edit!=null->if(all.any{it.text("uid")==edit.text("uid")})"编辑记录" else "新建记录";current!=null->"账号详情";page.isNotEmpty()->page;tab==0->"密码集";tab==2->"密码生成器";else->tabs[tab]},Modifier.weight(1f),fontSize=if(inner)21.sp else 30.sp,lineHeight=36.sp,letterSpacing=(-.6).sp,fontWeight=FontWeight.Bold,maxLines=1)
-     IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"Eye" else "EyeOff",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
+     IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"EyeOff" else "Eye",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(edit!=null)Button(enabled=!busy&&!editConflict&&edit.title()!="未命名",onClick={
     val groupName=edit.text("group").trim()
     if(groupName in listOf("全部","收藏","回收站")&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
@@ -742,6 +733,7 @@ open class Main:ComponentActivity(){
       else LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){
        if(tab==1)item("quickToken"){QuickToken(tick,all)}
        if(tab==2){
+        if(!naming){
         item{
          Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
           repeat(4){drawCircle(Color.White.copy(.16f),radius=(62+it*24).dp.toPx(),center=Offset(this.size.width*.94f,0f),style=Stroke(1.dp.toPx()))}
@@ -775,13 +767,14 @@ open class Main:ComponentActivity(){
           }
          }
         }
+        }
         item(key="generator-name"){
          Row(Modifier.fillMaxWidth().padding(vertical=16.dp).clip(RoundedCornerShape(18.dp)).background(surfaceColor).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically){
           Box(Modifier.weight(1f)){Input("记录名称（可选）",name){if(!writing)name=it}}
           Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.trim().ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
          }
         }
-        if(filtered.isNotEmpty())item{SectionLabel("已保存 · "+filtered.size)}
+        if(!naming&&filtered.isNotEmpty())item{SectionLabel("已保存 · "+filtered.size)}
        }
        if(filtered.isEmpty()&&tab==0)item{
         Column(Modifier.fillMaxWidth().padding(vertical=54.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
@@ -794,7 +787,7 @@ open class Main:ComponentActivity(){
          }
         }
        }
-       itemsIndexed(filtered,key={_,r->r.text("uid")}){i,r->
+       if(!naming)itemsIndexed(filtered,key={_,r->r.text("uid")}){i,r->
         val top=if(i==0||tab==1)23.dp else 0.dp
         val bottom=if(i==filtered.lastIndex||tab==1)23.dp else 0.dp
         Column(Modifier.padding(bottom=if(tab==1)14.dp else 0.dp).clip(RoundedCornerShape(top,top,bottom,bottom)).background(surfaceColor)){
@@ -1001,8 +994,9 @@ open class Main:ComponentActivity(){
     Row(Modifier.fillMaxWidth().background(subdued.copy(.09f),RoundedCornerShape(15.dp)).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
      Glyph("Search",17,subdued)
      BasicTextField(searchText,{searchText=it},Modifier.weight(1f).padding(horizontal=8.dp),singleLine=true,
+      visualTransformation=if(revealed)VisualTransformation.None else PasswordVisualTransformation(),
       textStyle=MaterialTheme.typography.bodyMedium.copy(color=LocalContentColor.current),cursorBrush=SolidColor(accent),
-      keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search,autoCorrectEnabled=false),
+      keyboardOptions=KeyboardOptions(keyboardType=if(revealed) KeyboardType.Text else KeyboardType.Password,imeAction=ImeAction.Search,autoCorrectEnabled=false),
       keyboardActions=KeyboardActions(onSearch={applyTerm(searchText)}),
       decorationBox={field->if(searchText.isEmpty())Text("搜索地址、主题或验证码",fontSize=13.sp,color=subdued);field()})
      if(searchText.isNotEmpty()||term.isNotEmpty())IconButton(onClick={applyTerm("")}){Glyph("X",16,subdued)}
@@ -1062,7 +1056,7 @@ open class Main:ComponentActivity(){
   val left=period-(tick/1000%period).toInt()
   val col=if(left<=5)Color(0xffee8024) else accent
   Row(Modifier.fillMaxWidth().clickable(enabled=code.isNotEmpty()){copy(code)}.padding(17.dp),verticalAlignment=Alignment.CenterVertically){
-   Text(if(code.isEmpty())"请检查验证码密钥" else if(!revealed)"••• •••" else code.take(code.length/2)+" "+code.drop(code.length/2),Modifier.weight(1f),fontSize=if(code.isEmpty())15.sp else 29.sp,color=col,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
+   Text(if(code.isEmpty())"请检查验证码密钥" else if(!revealed)"••• •••" else code.take(code.length/2)+" "+code.drop(code.length/2),Modifier.weight(1f),fontSize=if(code.isEmpty())15.sp else 28.sp,color=col,fontWeight=FontWeight.SemiBold,letterSpacing=1.sp)
    Box(contentAlignment=Alignment.Center){
     CircularProgressIndicator(progress={left.toFloat()/period},modifier=Modifier.size(36.dp),strokeWidth=3.dp,color=col,trackColor=col.copy(.12f))
     Text(left.toString(),fontSize=12.sp,color=col)
@@ -1342,7 +1336,7 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.8",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.9",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

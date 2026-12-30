@@ -285,6 +285,7 @@ function chooseBrand() {
   $('#brandPanel').onclick = (e) => {
     const b = e.target.closest('[data-a=setBrand]');
     if (!b) return;
+    $('#brandId').dataset.selected='1';
     $('#brandId').value = b.dataset.v;
     $('#brandPanel').hidden = true;
     dirty = true;

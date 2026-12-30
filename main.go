@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -384,7 +385,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.4", s.Addr)
+	log.Println("Mimaji 1.2.5", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -484,7 +485,16 @@ type change struct {
 	rev int64
 	id  int64
 }
+type mailProgress struct {
+	scan  int
+	known map[int]string
+}
 type inboxState struct {
+	historySize         int64
+	pendingIDs          int
+	journalBroken       bool
+	slot                int
+	progress            map[int]mailProgress
 	history             archiveHistory
 	ids                 []int64
 	epoch               string
@@ -528,6 +538,8 @@ func (s *inboxState) load(root string) error {
 	s.revision = 0
 	s.ids = nil
 	s.changes = nil
+	s.slot = 0
+	s.progress = map[int]mailProgress{}
 	s.scan = 2
 	s.known = map[int]string{}
 	s.lastSuccess = 0
@@ -572,14 +584,49 @@ func (s *inboxState) load(root string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	s.pendingIDs = 0
+	s.journalBroken = false
 	history, err := os.ReadFile(filepath.Join(dir, "inbox.history"))
+	s.historySize = int64(len(history))
 	if os.IsNotExist(err) {
 		s.history = archiveHistory{root, s.cursor, map[int64]bool{}}
 		if err = s.saveHistory(); err != nil {
 			return err
 		}
-	} else if err != nil || json.Unmarshal(history, &s.history) != nil || s.history.Root != root || s.history.Deleted == nil {
-		return fmt.Errorf("invalid inbox history")
+	} else {
+		if err != nil {
+			return err
+		}
+		base, tail, hasBatch := bytes.Cut(history, []byte{'\n'})
+		if hasBatch && json.Valid(history) {
+			base, tail, hasBatch = history, nil, false
+		}
+		h, packed, e := decodeHistory(base, root)
+		if e != nil {
+			return e
+		}
+		// A checkpoint and its following batches live in the same recovery file.
+		for hasBatch {
+			var row []byte
+			row, tail, hasBatch = bytes.Cut(tail, []byte{'\n'})
+			batch, err := readDeletionBatch(row)
+			if err != nil || !packed {
+				return fmt.Errorf("invalid deletion journal")
+			}
+			for _, id := range batch {
+				if h.Deleted[id] {
+					return fmt.Errorf("duplicate deletion marker")
+				}
+				h.Deleted[id] = true
+			}
+			s.pendingIDs += len(batch)
+		}
+		s.history = h
+		if (packed && os.Getenv("MIMAJI_LEGACY_HISTORY") == "1") || (!packed && len(h.Deleted) >= 1024 && os.Getenv("MIMAJI_LEGACY_HISTORY") != "1") {
+			if e := s.saveHistory(); e != nil {
+				return e
+			}
+		}
 	}
 	bad := 0
 	files, err := os.ReadDir(dir)
@@ -614,12 +661,130 @@ func (s *inboxState) load(root string) error {
 	sort.Slice(s.ids, func(i, j int) bool { return s.ids[i] > s.ids[j] })
 	return nil
 }
+
+// Large deletion sets use sorted positive deltas. Never age out an ID:
+// upstream pages may still replay it. Old readers reject a missing Deleted map.
+type packedHistory struct {
+	Root   string
+	Floor  int64
+	Deltas []byte
+	Digest string
+}
+
+func encodeHistory(h archiveHistory) ([]byte, error) {
+	if len(h.Deleted) < 1024 || os.Getenv("MIMAJI_LEGACY_HISTORY") == "1" {
+		return json.Marshal(h)
+	}
+	ids := make([]int64, 0, len(h.Deleted))
+	for id, deleted := range h.Deleted {
+		if !deleted || id <= 0 || id > 9007199254740991 {
+			return nil, fmt.Errorf("invalid deletion marker")
+		}
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	var prev int64
+	deltas := make([]byte, 0, len(ids))
+	for _, id := range ids {
+		deltas = binary.AppendUvarint(deltas, uint64(id-prev))
+		prev = id
+	}
+	return json.Marshal(packedHistory{h.Root, h.Floor, deltas, tag(deltas)})
+}
+func decodeHistory(raw []byte, root string) (archiveHistory, bool, error) {
+	var h archiveHistory
+	invalid := fmt.Errorf("invalid inbox history")
+	if json.Unmarshal(raw, &h) != nil || h.Root != root || h.Floor < 0 {
+		return h, false, invalid
+	}
+	var packed packedHistory
+	if json.Unmarshal(raw, &packed) != nil {
+		return h, false, invalid
+	}
+	if h.Deleted != nil {
+		if packed.Deltas != nil || packed.Digest != "" {
+			return h, false, invalid
+		}
+		return h, false, nil
+	}
+	if len(packed.Deltas) == 0 || tag(packed.Deltas) != packed.Digest {
+		return h, false, invalid
+	}
+	h.Deleted = map[int64]bool{}
+	var id uint64
+	for data := packed.Deltas; len(data) > 0; {
+		delta, n := binary.Uvarint(data)
+		if n <= 0 || delta == 0 || delta > 9007199254740991-id {
+			return h, false, invalid
+		}
+		id += delta
+		h.Deleted[int64(id)] = true
+		data = data[n:]
+	}
+	return h, true, nil
+}
 func (s *inboxState) saveHistory() error {
-	b, e := json.Marshal(s.history)
+	b, e := encodeHistory(s.history)
 	if e != nil {
 		return e
 	}
-	return atomic("inbox.history", b)
+	if e := atomic("inbox.history", b); e != nil {
+		return e
+	}
+	s.historySize = int64(len(b))
+	s.pendingIDs = 0
+	return nil
+}
+
+func readDeletionBatch(row []byte) ([]int64, error) {
+	checksum, payload, ok := bytes.Cut(row, []byte{' '})
+	var ids []int64
+	if !ok || string(checksum) != tag(payload) || json.Unmarshal(payload, &ids) != nil || len(ids) == 0 {
+		return nil, fmt.Errorf("invalid deletion batch")
+	}
+	for _, id := range ids {
+		if id <= 0 || id > 9007199254740991 {
+			return nil, fmt.Errorf("invalid deletion id")
+		}
+	}
+	return ids, nil
+}
+
+// Caller holds the inbox lock. Commit markers before unlinking any mail.
+// Only append after the first packed checkpoint, so legacy readers fail closed.
+func (s *inboxState) commitDeletions(ids []int64) error {
+	if s.journalBroken {
+		return fmt.Errorf("deletion journal needs recovery")
+	}
+	if len(s.history.Deleted)-len(ids) < 1024 || s.pendingIDs+len(ids) >= 1024 || os.Getenv("MIMAJI_LEGACY_HISTORY") == "1" {
+		return s.saveHistory()
+	}
+	payload, e := json.Marshal(ids)
+	if e != nil {
+		return e
+	}
+	row := append([]byte("\n"+tag(payload)+" "), payload...)
+	f, e := os.OpenFile(filepath.Join(dir, "inbox.history"), os.O_WRONLY|os.O_APPEND, 0)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	info, e := f.Stat()
+	if e != nil || info.Size() != s.historySize {
+		return fmt.Errorf("history changed")
+	}
+	if _, e = f.Write(row); e == nil {
+		e = f.Sync()
+	}
+	if e != nil {
+		if f.Truncate(s.historySize) != nil || f.Sync() != nil {
+			s.journalBroken = true
+		}
+		return e
+	}
+	s.historySize += int64(len(row))
+	s.pendingIDs += len(ids)
+	return nil
 }
 
 // The journal stores only fixed labels, timestamps and aggregate counts.
@@ -779,6 +944,8 @@ func (s *inboxState) syncMail(token string) bool {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Inbox-Root", s.root)
+	req.Header.Set("X-Inbox-Slot", strconv.Itoa(s.slot))
 	req.Header.Set("X-Inbox-Scan", strconv.Itoa(s.scan))
 	req.Header.Set("X-Inbox-Head", s.known[1])
 	req.Header.Set("X-Inbox-Page", s.known[s.scan])
@@ -787,16 +954,24 @@ func (s *inboxState) syncMail(token string) bool {
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 409 {
+		s.Lock()
+		if s.consecutiveFailures%20 == 0 {
+			s.record("NAS 与 Worker 邮件域配置不一致", 1)
+		}
+		s.Unlock()
+	}
 	if resp.StatusCode != 200 {
 		return false
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	var page struct {
-		OK     bool
-		Items  []letter
-		Head   string
-		Window string
-		More   bool
+		OK      bool
+		Items   []letter
+		Head    string
+		Window  string
+		Domains int
+		More    bool
 	}
 	if err != nil || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
 		return false
@@ -809,12 +984,20 @@ func (s *inboxState) syncMail(token string) bool {
 	}
 	if skipped := len(page.Items) - len(good); skipped > 0 {
 		s.Lock()
-		s.record("跳过无效邮件", skipped)
+		if s.consecutiveFailures%20 == 0 {
+			s.record("邮件格式或域名不匹配，请核对 Worker 配置", skipped)
+		}
 		s.Unlock()
-		page.Head = ""
-		page.Window = ""
+		if len(good) == 0 {
+			return false
+		}
 	}
 	if s.receive(good) != nil {
+		s.Lock()
+		if s.consecutiveFailures%20 == 0 {
+			s.record("本地归档失败，请检查存储空间和权限", len(good))
+		}
+		s.Unlock()
 		return false
 	}
 	s.known[1] = page.Head
@@ -823,6 +1006,21 @@ func (s *inboxState) syncMail(token string) bool {
 		s.scan++
 	} else {
 		s.scan = 2
+	}
+	if page.Domains > 1 || s.slot != 0 {
+		if page.Domains < 1 {
+			page.Domains = 1
+		}
+		if s.progress == nil {
+			s.progress = map[int]mailProgress{}
+		}
+		s.progress[s.slot] = mailProgress{s.scan, s.known}
+		s.slot = (s.slot + 1) % page.Domains
+		next, ok := s.progress[s.slot]
+		if !ok {
+			next = mailProgress{2, map[int]string{}}
+		}
+		s.scan, s.known = next.scan, next.known
 	}
 	return true
 }
@@ -859,30 +1057,34 @@ func inboxCredential() (string, error) {
 	log.Printf("Inbox verifier %x", sha256.Sum256([]byte(token)))
 	return token, nil
 }
+
+// Local retention must run even when the remote service cannot be paired.
+func prepareLocalInbox(s *inboxState, root string, now time.Time) bool {
+	if s.load(root) != nil {
+		return false
+	}
+	s.expire(now)
+	return true
+}
 func startInbox() {
 	root := strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))
 	token, err := inboxCredential()
 	if err == nil && regexp.MustCompile("^[a-f0-9]{64}$").MatchString(token) {
 		interactiveToken = token
 	}
-	if err != nil {
-		log.Print("Inbox pairing unavailable")
-		return
-	}
-	if len(token) < 32 || !domainPattern.MatchString(root) {
+	if !domainPattern.MatchString(root) {
 		if root != "" || token != "" {
 			log.Print("Mail configuration incomplete; check domain and pairing")
 		}
 		return
 	}
-	if inbox.load(root) != nil {
+	if !prepareLocalInbox(&inbox, root, time.Now()) {
 		inbox.key = nil
 		inbox.items = map[int64]letter{}
 		inbox.ids = nil
 		log.Print("Mail archive unavailable")
 		return
 	}
-	inbox.expire(time.Now())
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
@@ -890,6 +1092,10 @@ func startInbox() {
 			inbox.expire(now)
 		}
 	}()
+	if err != nil || len(token) < 32 {
+		log.Print("Inbox pairing unavailable; local expiration remains active")
+		return
+	}
 	go func() {
 		for {
 			inbox.Lock()
@@ -1115,12 +1321,16 @@ type backupSummary struct {
 	Summary string        `json:"summary"`
 	Events  []backupEvent `json:"events"`
 	Failed  bool          `json:"failed"`
+	Warning bool          `json:"warning"`
 }
 type pendingCopy struct {
 	Name, Digest string
 	At           int64
 }
 type dailyState struct {
+	Owner                      string
+	Digests                    map[string]string
+	Warning                    string
 	PendingLocal, PendingCloud *pendingCopy
 	Local, Cloud               string
 	LocalAt, CloudAt           int64
@@ -1134,9 +1344,12 @@ var backupReport = struct {
 }{status: backupSummary{Summary: "未启用 NAS 定时备份", Events: []backupEvent{}}}
 
 func publishBackup(summary string, events []backupEvent, failed bool) {
+	publishBackupStatus(summary, events, failed, false)
+}
+func publishBackupStatus(summary string, events []backupEvent, failed, warning bool) {
 	backupReport.Lock()
 	defer backupReport.Unlock()
-	backupReport.status = backupSummary{summary, append([]backupEvent{}, events...), failed}
+	backupReport.status = backupSummary{summary, append([]backupEvent{}, events...), failed, warning}
 	if failed {
 		log.Print("Backup: ", summary)
 	}
@@ -1150,13 +1363,92 @@ func scheduleBackups() {
 		time.Sleep(15 * time.Minute)
 	}
 }
+
+var backupIDPattern = regexp.MustCompile("^[A-Za-z0-9_-]{32}$")
+
+func claimBackupID(path, id string) ([]byte, error) {
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(e) {
+		return os.ReadFile(path)
+	}
+	if e != nil {
+		return nil, e
+	}
+	_, e = f.WriteString(id)
+	if e == nil {
+		e = f.Sync()
+	}
+	closeErr := f.Close()
+	if e != nil {
+		return nil, e
+	}
+	return []byte(id), closeErr
+}
+func backupIdentity() (string, error) {
+	path := filepath.Join(dir, "backup.id")
+	b, e := os.ReadFile(path)
+	if os.IsNotExist(e) {
+		b, e = claimBackupID(path, random())
+	}
+	if e != nil || !backupIDPattern.Match(b) {
+		return "", fmt.Errorf("invalid backup identity")
+	}
+	return string(b), nil
+}
 func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time) {
 	var s dailyState
+	id, err := backupIdentity()
+	if err != nil {
+		publishBackup("无法读取备份身份，请检查数据卷", nil, true)
+		return
+	}
+	// A volume may be shared. Only its first claimant can rotate root copies.
+	ownerPath := filepath.Join(folder, ".owner")
+	owner, err := os.ReadFile(ownerPath)
+	if os.IsNotExist(err) {
+		// Leave existing, unowned archives intact for manual recovery.
+		target := id
+		if _, e := os.Stat(filepath.Join(folder, "schedule.json")); e == nil {
+			var prior dailyState
+			raw, _ := os.ReadFile(filepath.Join(folder, "schedule.json"))
+			if json.Unmarshal(raw, &prior) != nil || (prior.PendingLocal == nil && prior.PendingCloud == nil && len(prior.Files) == 0) {
+				publishBackup("备份索引异常，请核查旧卷", nil, true)
+				return
+			}
+			if prior.Owner != id {
+				target = "legacy"
+			}
+		}
+		owner, err = claimBackupID(ownerPath, target)
+	}
+	if err != nil || (string(owner) != "legacy" && !backupIDPattern.Match(owner)) {
+		publishBackup("无法确认备份卷归属，请检查权限与空间", nil, true)
+		return
+	}
+	if string(owner) != id {
+		folder = filepath.Join(folder, id)
+		if err := os.Mkdir(folder, 0700); err != nil && !os.IsExist(err) {
+			publishBackup("无法创建独立备份目录", nil, true)
+			return
+		}
+		if fi, e := os.Lstat(folder); e != nil || !fi.IsDir() {
+			publishBackup("独立备份目录异常", nil, true)
+			return
+		}
+	}
 	const index = "schedule.json"
 	raw, err := os.ReadFile(filepath.Join(folder, index))
 	if (err == nil && json.Unmarshal(raw, &s) != nil) || (err != nil && !os.IsNotExist(err)) {
 		publishBackup("无法读取备份索引，请检查备份卷", nil, true)
 		return
+	}
+	if err == nil && s.Owner != id {
+		publishBackup("索引身份不匹配，已停止轮转", nil, true)
+		return
+	}
+	s.Owner = id
+	if s.Digests == nil {
+		s.Digests = make(map[string]string)
 	}
 	vault, e := os.ReadFile(filepath.Join(dir, "vault.json"))
 	if os.IsNotExist(e) {
@@ -1195,6 +1487,7 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 		b, err := os.ReadFile(filepath.Join(folder, p.Name))
 		if err == nil && tag(b) == p.Digest {
 			s.Files = append([]string{p.Name}, s.Files...)
+			s.Digests[p.Name] = p.Digest
 			s.Local, s.LocalAt = p.Digest, p.At
 			add("已核对未完成的本地备份 · " + p.Name)
 		} else if err == nil {
@@ -1209,19 +1502,39 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 	}
 	const day = 86400000
 	localOK := false
-	// Check the last successful snapshot even if the live vault has changed.
-	if len(s.Files) > 0 {
-		name := s.Files[0]
-		if isDailyName(name) {
-			b, err := os.ReadFile(filepath.Join(folder, name))
-			localOK = err == nil && tag(b) == s.Local
-			if os.IsNotExist(err) {
-				s.Files = s.Files[1:]
-			}
+	verified := make([]string, 0, len(s.Files))
+	seen := map[string]bool{}
+	for i, name := range s.Files {
+		if !isDailyName(name) || seen[name] || s.Digests[name] == "" {
+			publishBackup("备份索引异常，已停止轮转", s.Events, true)
+			return
+		}
+		seen[name] = true
+		data, e := os.ReadFile(filepath.Join(folder, name))
+		if e != nil && !os.IsNotExist(e) {
+			publishBackup("历史备份无法读取，已停止轮转", s.Events, true)
+			return
+		}
+		if e != nil || tag(data) != s.Digests[name] {
+			s.Warning = "曾有备份缺失或损坏，请核查记录"
+			add(s.Warning + " · " + name)
+			delete(s.Digests, name)
+			continue
+		}
+		verified = append(verified, name)
+		if i == 0 {
+			localOK = s.Local == s.Digests[name]
 		}
 	}
+	s.Files = verified
 	if !localOK && s.Local != "" {
-		add("最近本地备份缺失或校验失败，正在补写当前密码库")
+		s.Local = ""
+		s.LocalAt = 0
+		add("正在补写当前密码库")
+	}
+	if s.LocalAt > stamp {
+		localOK = false
+		add("检测到系统时间回拨，重新备份")
 	}
 	if !localOK || (s.Local != digest && (stamp-s.LocalAt >= day || s.LocalAt == 0)) {
 		name := "vault-" + now.UTC().Format("20060102-150405") + "-" + random()[:12] + ".json"
@@ -1241,6 +1554,7 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 		}
 		s.Files = append([]string{name}, s.Files...)
 		s.PendingLocal = nil
+		s.Digests[name] = digest
 		s.Local = digest
 		s.LocalAt = stamp
 		add("本地校验通过 · " + name)
@@ -1320,13 +1634,21 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 			summary = "清理旧备份失败"
 			break
 		}
+		delete(s.Digests, old)
 		s.Files = s.Files[:len(s.Files)-1]
 		changed = true
 	}
 	if changed && !saveIndex() {
 		return
 	}
-	publishBackup(summary, s.Events, failed)
+	summary += fmt.Sprintf(" · 已校验 %d 份", len(s.Files))
+	if string(owner) == "legacy" {
+		summary += " · 旧卷已隔离，请人工核查历史副本"
+	}
+	if s.Warning != "" {
+		summary += " · " + s.Warning
+	}
+	publishBackupStatus(summary, s.Events, failed, s.Warning != "" || string(owner) == "legacy")
 }
 func isDailyName(name string) bool {
 	return regexp.MustCompile("^vault-[0-9]{8}-[0-9]{6}-[a-zA-Z0-9_-]{12}[.]json$").MatchString(name)
@@ -1388,7 +1710,7 @@ func (s *inboxState) removeIDs(ids []int64, label string) int {
 		for _, id := range ids {
 			s.history.Deleted[id] = true
 		}
-		if s.saveHistory() != nil {
+		if s.commitDeletions(ids) != nil {
 			for _, id := range ids {
 				delete(s.history.Deleted, id)
 			}

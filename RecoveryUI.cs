@@ -71,6 +71,8 @@ class RecoveryUI : Form {
                     byte[] data=Encoding.UTF8.GetBytes(password);
                     try{p.StandardInput.BaseStream.Write(data,0,data.Length);}finally{Array.Clear(data,0,data.Length);p.StandardInput.Close();}
                     var err=p.StandardError.ReadToEnd();p.WaitForExit();
+                    if(p.ExitCode!=0 && (err.Contains("invalid archive") || err.Contains("unexpected entry")))return "归档格式不正确或文件损坏，请重新选择完整的灾备文件。";
+                    if(p.ExitCode!=0 && err.Contains("missing inbox.key"))return "缺少邮件归档密钥，请检查数据卷快照是否完整。";
                     if(p.ExitCode!=0)return err.Contains("authentication failed")?"口令不正确或归档损坏。":"未完成，请核对来源、磁盘空间和读写权限。不要使用不完整的恢复目录。";
                     return m==0?"校验通过，未写入文件。":"已完成。输出位置 "+output;
                 }

@@ -76,7 +76,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  @Published var snapshot:Snapshot?
  @Published var data:Row?
  private var key=Data()
- var activeBackups=Set<String>()
+ @Published var activeBackups=Set<String>()
  private var generation=0
  private let session=URLSession(configuration:.default,delegate:NoRedirect(),delegateQueue:nil)
  var manage=false

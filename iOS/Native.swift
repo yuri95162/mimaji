@@ -176,7 +176,7 @@ struct CodeTile:View{
     let period=Int(URLComponents(string:row.str("totp"))?.queryItems?.first{$0.name=="period"}?.value ?? "") ?? 30
     Button{copy(code)}label:{
      HStack{
-      Text(v.shown ? String(code.prefix(code.count/2))+" "+String(code.suffix(code.count-code.count/2)):"••• •••").font(.system(size:30,weight:.semibold,design:.rounded)).monospacedDigit().tracking(1).minimumScaleFactor(0.65)
+      Text(v.shown ? String(code.prefix(code.count/2))+" "+String(code.suffix(code.count-code.count/2)):"••• •••").font(.system(size:28,weight:.semibold,design:.rounded)).monospacedDigit().tracking(1).minimumScaleFactor(0.65)
       Spacer()
       ZStack{
        Circle().stroke(.blue.opacity(0.12),lineWidth:3)
@@ -194,7 +194,7 @@ struct PrivacyControl:View{
  @EnvironmentObject var v:Vault
  var body:some View{
   Button{v.shown.toggle();v.lastAction=ProcessInfo.processInfo.systemUptime}label:{
-   Image(systemName:v.shown ? "eye":"eye.slash").font(.system(size:17,weight:.regular))
+   Image(systemName:v.shown ? "eye.slash":"eye").font(.system(size:17,weight:.regular))
     .foregroundColor(muted).frame(width:44,height:44).contentShape(Rectangle())
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
  }
@@ -206,6 +206,7 @@ struct NativeLibrary:View {
  @State private var query=""
  @State private var draft:Draft?
  @State private var purge=false
+ @State private var purgeTag=""
  @State private var logs=false
  @State private var organize=false
  @State private var dav=false
@@ -230,6 +231,7 @@ struct NativeLibrary:View {
     defer{url.stopAccessingSecurityScopedResource()}
     let dest=url.appendingPathComponent("Mimaji-"+String(Int(Date().timeIntervalSince1970))+"-"+UUID().uuidString+".json")
     let data=try JSONEncoder().encode(snap.box)
+    guard UserDefaults.standard.data(forKey:id)==bookmark else{throw CancellationError()}
     try data.write(to:dest,options:.withoutOverwriting)
     guard try Data(contentsOf:dest)==data else{throw Issue("写入校验失败")}
     return dest.lastPathComponent
@@ -420,7 +422,7 @@ struct NativeLibrary:View {
     Text("\(items.count)").monospacedDigit().foregroundStyle(muted)
     Spacer()
     if filter=="回收站"{
-     Button("清空回收站",role:.destructive){purge=true}.disabled(!v.online || v.busy || !query.isEmpty || items.isEmpty)
+     Button("清空回收站",role:.destructive){purgeTag=tag;purge=true}.disabled(!v.online || v.busy || !query.isEmpty || items.isEmpty)
     }
     if filter != "回收站"{
      Image(systemName:v.online ? "checkmark.icloud":"icloud.slash").foregroundColor(v.online ? .teal:muted)
@@ -511,6 +513,7 @@ struct NativeLibrary:View {
   v.perform{try await v.save(obj,base:base)}
  }
  func clearTrash(){
+  guard !purgeTag.isEmpty,purgeTag==v.snapshot?.tag else{v.message="密码库已更新，请重新确认";return}
   guard var obj=v.data else{return}
   obj["rows"]=v.entries.filter{!$0.deleted}
   let base=tag
@@ -592,7 +595,7 @@ struct NativeLibrary:View {
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.8").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.9").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -1109,7 +1112,10 @@ struct MailPanel:View{
   VStack(spacing:10){
    HStack{
     Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-    TextField("收件人、发件人、主题或验证码",text:$filterMail).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).onSubmit(applyTerm)
+    Group{
+     if v.shown{TextField("收件人、发件人、主题或验证码",text:$filterMail)}
+     else{SecureField("收件人、发件人、主题或验证码",text:$filterMail)}
+    }.autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).onSubmit(applyTerm)
     if !filterMail.isEmpty || !term.isEmpty{Button{filterMail="";applyTerm()}label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary)}}
     Button("搜索",action:applyTerm).frame(minHeight:42)
    }.padding(.horizontal,12).panel()
@@ -1381,10 +1387,10 @@ struct AutoBackupPanel:View{
      let prefs=UserDefaults.standard
      let enabled=prefs.data(forKey:id) != nil
      Text(enabled ? "自动备份已开启":"自动备份未开启")
-     Button(enabled ? "更换文件夹":"选择文件夹并开启"){picking=true}
+     Button(enabled ? "更换文件夹":"选择文件夹并开启"){picking=true}.disabled(v.activeBackups.contains(id))
      if enabled{Button("停止自动备份",role:.destructive){
       prefs.removeObject(forKey:id);status="已停止，已有文件保留"
-     }}
+     }.disabled(v.activeBackups.contains(id))}
      if !status.isEmpty{Text(status)}
      if let file=prefs.string(forKey:id+".name"){Text("最近写入 "+file).font(.caption)}
      Text("请在文件选择器中选取 iCloud 云盘目录。应用在线解锁时每 5 分钟检查，有变更且距上次成功满 24 小时才写新文件。仅含加密密码库。目录写入成功不代表云端上传已完成。").font(.footnote).foregroundColor(.secondary)
@@ -1399,6 +1405,7 @@ struct AutoBackupPanel:View{
      defer{url.stopAccessingSecurityScopedResource()}
      let bookmark=try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
      let prefs=UserDefaults.standard
+     guard !v.activeBackups.contains(id) else{status="备份写入中，请完成后重新选择";return}
      prefs.set(bookmark,forKey:id)
      for suffix in [".tag",".last",".name"]{prefs.removeObject(forKey:id+suffix)}
      status="已选择，在线时自动写入";Task{await run()}

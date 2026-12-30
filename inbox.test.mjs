@@ -98,7 +98,29 @@ for(const [text,expected] of [
  ['OTP: A1B2C3','A1B2C3'],['验证码有效期 10 分钟，订单号 123456',''],
  ['验证码：1920','1920'],['Your code is 2024','2024'],['验证码 2024',''],
  ['验证码：2026年12月',''],['验证码：20261229',''],['验证码：2026-12-29',''],['验证码 13812345678',''],['订单 123456',''],
+ ['验证码 123456 5分钟内有效','123456'],['OTP: 123456 10 minutes','123456'],['验证码 123456 7890',''],
  ['验证码 1234 秒内有效',''],['Your security code: 012345','012345']
 ])assert.equal(otpFromMail({text}),expected,text)
 assert.equal(otpFromMail({content:'<b>验证码</b> &nbsp; <strong>098123</strong>'}),'098123')
 console.log('PASS labelled OTP fixtures')
+
+{
+ const domains={...env,ALLOW_DOMAINS:'example.org,sub.example.org,unrelated.test'}
+ const headers={Authorization:'Bearer '+auth,'X-Inbox-Scan':'2','X-Inbox-Slot':'1','X-Inbox-Root':'example.org'}
+ const invoke=()=>mimajiInbox(new Request('https://example.org/api/mimaji-inbox',{headers}),domains)
+ let queries=0
+ globalThis.fetch=async(_,options)=>{
+   queries++
+   assert.equal(JSON.parse(options.body).toEmail,'%@sub.example.org')
+   return Response.json({code:200,data:[{...msg(7),toEmail:'in@sub.example.org'},msg(8)]})
+ }
+ const result=await (await invoke()).json()
+ assert.equal(result.domains,2)
+ assert.deepEqual(result.items.map(m=>m.id),[7])
+ headers['X-Inbox-Scan']='bad'
+ assert.equal((await invoke()).status,400)
+ headers['X-Inbox-Root']='other.test'
+ assert.equal((await invoke()).status,409)
+ assert.equal(queries,2)
+ console.log('PASS allowed subdomain rotation and configuration mismatch')
+}
