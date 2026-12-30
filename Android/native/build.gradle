@@ -25,3 +25,9 @@ dependencies {
  implementation 'androidx.compose.material3:material3'
  implementation 'androidx.compose.material:material-icons-core'
 }
+
+// A disposable signed preview must never replace the user's installed vault.
+if (project.hasProperty('installPreview')) {
+ android.defaultConfig.applicationId = 'cn.mimaji.personal.preview'
+ android.buildTypes.release.signingConfig = android.signingConfigs.debug
+}

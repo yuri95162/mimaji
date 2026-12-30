@@ -17,7 +17,29 @@ sudo chown "$(id -un)" /dev/kvm
 pid=$!
 trap 'kill "$pid" || true' EXIT
 # Test only a disposable copy, never inject sample data into release sources.
-cp -R native "$RUNNER_TEMP/test-native"
+# Install the actual release preview before modifying the isolated smoke-test copy.
+(
+ cd native
+ gradle assembleRelease -PinstallPreview --max-workers=3
+ apk="$RUNNER_TEMP/Mimaji-2.1.9-preview.apk"
+ cp build/outputs/apk/release/*.apk "$apk"
+ tools="$ANDROID_HOME/build-tools/35.0.0"
+ "$tools/apksigner" verify --verbose --print-certs "$apk"
+ "$tools/zipalign" -c 4 "$apk"
+ adb wait-for-device
+ for i in {1..90};do
+  if adb shell getprop sys.boot_completed | grep -q 1;then break;fi
+  sleep 2
+ done
+ adb install --no-incremental "$apk"
+ adb shell am start -W -n cn.mimaji.personal.preview/cn.mimaji.personal.Main | tee "$RUNNER_TEMP/start.log"
+ grep -q 'Status: ok' "$RUNNER_TEMP/start.log"
+ sleep 3
+ adb shell pidof cn.mimaji.personal.preview
+ adb shell am force-stop cn.mimaji.personal.preview
+)
+mkdir "$RUNNER_TEMP/test-native"
+cp -R native/src native/*.gradle native/gradle.properties "$RUNNER_TEMP/test-native/"
 cp -R res "$RUNNER_TEMP/res"
 cd "$RUNNER_TEMP/test-native"
 mkdir -p "$RUNNER_TEMP/shots" src/main/assets
@@ -174,6 +196,7 @@ assert "编辑记录" in dump()
 shot("save-top")
 hit("分类")
 assert "银行账户" in dump()
+shot("category-grid")
 hit("银行账户")
 assert "银行名称" in dump()
 shot("bank-template")
@@ -223,6 +246,22 @@ def capture(name):
   subprocess.run(["adb","exec-out","screencap","-p"],stdout=img,check=True)
 hit("生成器")
 assert "记录名称" in dump()
+bar=next(n for n in ET.parse("page.xml").iter() if n.get("content-desc")=="密码长度滑杆")
+left,top,right,bottom=map(int,re.findall(r"\d+",bar.get("bounds")))
+y=str((top+bottom)//2)
+def swipe(a,b):
+ subprocess.run(["adb","shell","input","swipe",str(a),y,str(b),y,"950"],check=True)
+swipe(left+15,right-5)
+assert "64 位" in dump()
+subprocess.run(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal","reset"],stdout=subprocess.DEVNULL)
+for _ in range(3):
+ swipe(right-5,left+5)
+ swipe(left+5,right-5)
+stats=subprocess.check_output(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal"],text=True)
+print("\n".join(x for x in stats.splitlines() if "frames" in x or "percentile:" in x)[:600])
+swipe(right-5,left+5)
+assert "12 位" in dump()
+capture("slider")
 hit("记录名称（可选）")
 time.sleep(2)
 subprocess.run(["adb","shell","input","text","draft202"],check=True)

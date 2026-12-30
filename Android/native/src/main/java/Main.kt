@@ -754,7 +754,7 @@ open class Main:ComponentActivity(){
            Text("随机密码",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Medium)
            IconButton(enabled=!writing,onClick={roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
           }
-          Text(if(revealed)generated else "•••• •••• •••• ••••",color=Color.White,fontSize=21.sp,lineHeight=28.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
+          Text(if(revealed)generated else "•••• •••• •••• ••••",modifier=Modifier.fillMaxWidth(),minLines=3,color=Color.White,fontSize=18.sp,lineHeight=23.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
           Button(onClick={copy(generated)},modifier=Modifier.fillMaxWidth().height(46.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff2065e7))){
            Glyph("Copy",18);Spacer(Modifier.width(8.dp));Text("复制密码")
           }
@@ -763,15 +763,7 @@ open class Main:ComponentActivity(){
         item{
          Panel{
           Column(Modifier.padding(horizontal=18.dp,vertical=12.dp)){
-           var position by remember(size){mutableFloatStateOf(size.toFloat())}
-           Row{Text("密码长度",Modifier.weight(1f));Text((position+0.5f).toInt().toString(),color=accent,fontWeight=FontWeight.Bold)}
-           Slider(enabled=!writing,value=position,onValueChange={position=it},onValueChangeFinished={val next=(position+0.5f).toInt();if(size!=next){size=next;roll()}},valueRange=12f..64f,
-            thumb={Box(Modifier.size(25.dp).shadow(4.dp,CircleShape).background(Color.White).border(1.dp,subdued.copy(.10f),CircleShape))},
-            track={state->
-             Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(accent.copy(.14f))){
-              Box(Modifier.fillMaxHeight().fillMaxWidth((state.value-12f)/52f).background(accent))
-             }
-            })
+           LengthBar(size,!writing){next->if(size!=next){size=next;roll()}}
            DividerLine()
            Row(verticalAlignment=Alignment.CenterVertically){
             Text("包含特殊符号",Modifier.weight(1f));Switch(symbols,{symbols=it;roll()},enabled=!writing)
@@ -1404,6 +1396,67 @@ open class Main:ComponentActivity(){
   return if(i<0)fallback else forms[r.text("group")]?.get(i+1)?:fallback
  }
  private val fields=mapOf("platform" to "平台","user" to "账号","pass" to "密码","link" to "网址","name" to "名称","group" to "分类","totp" to "验证码密钥","tags" to "标签","note" to "备注")
+ @Composable private fun CategoryMark(name:String,small:Boolean=false){
+  val (icon,tint)=when(name){
+   "登录账号"->"KeyRound" to Color(0xff3679eb)
+   "银行账户"->"Landmark" to Color(0xff009882)
+   "API"->"Server" to Color(0xff8253d9)
+   "邮箱"->"Inbox" to Color(0xffdb792b)
+   "证件"->"CreditCard" to Color(0xffcf527c)
+   "无线网络"->"Wifi" to Color(0xff178cac)
+   else->"Layers" to accent
+  }
+  Box(Modifier.size(if(small)28.dp else 40.dp).background(tint.copy(.13f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
+   Glyph(icon,if(small)17 else 22,tint)
+  }
+ }
+ // Track pixels in the platform widget. Only commit the chosen length on release.
+ @Composable private fun LengthBar(length:Int,enabled:Boolean,commit:(Int)->Unit){
+  val latest by rememberUpdatedState(commit)
+  val preview=remember{mutableIntStateOf(length)}
+  val tint=accent.toArgb()
+  Row(verticalAlignment=Alignment.CenterVertically){
+   Text("密码长度",Modifier.weight(1f))
+   Text("${preview.intValue} 位",Modifier.background(accent.copy(.09f),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),color=accent,fontWeight=FontWeight.Bold)
+  }
+  androidx.compose.ui.viewinterop.AndroidView(modifier=Modifier.fillMaxWidth().height(52.dp),factory={ctx->
+   object:android.widget.SeekBar(ctx){
+    override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
+     if(isEnabled && event.actionMasked==android.view.MotionEvent.ACTION_DOWN)parent?.requestDisallowInterceptTouchEvent(true)
+     return super.onTouchEvent(event)
+    }
+   }.apply{
+    max=5200
+    setKeyProgressIncrement(100)
+    contentDescription="密码长度滑杆"
+    setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+     var dragging=false
+     override fun onStartTrackingTouch(bar:android.widget.SeekBar){dragging=true}
+     override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,user:Boolean){
+      if(user){
+       preview.intValue=12+(p+50)/100
+       if(!dragging)latest(preview.intValue)
+      }
+     }
+     override fun onStopTrackingTouch(bar:android.widget.SeekBar){
+      dragging=false
+      latest(12+(bar.progress+50)/100)
+     }
+    })
+   }
+  },update={bar->
+   bar.isEnabled=enabled
+   if(bar.tag!=length){
+    preview.intValue=length
+    bar.tag=length
+    bar.progress=(length-12)*100
+   }
+   if(bar.thumbTintList?.defaultColor!=tint){
+    bar.thumbTintList=android.content.res.ColorStateList.valueOf(tint)
+    bar.progressTintList=bar.thumbTintList
+   }
+  })
+ }
  @Composable private fun Editor(r:JSONObject,groups:List<String>){
   var item by remember(r.text("uid")){mutableStateOf(JSONObject(r.toString()))}
   fun change(k:String,value:Any){
@@ -1420,14 +1473,44 @@ open class Main:ComponentActivity(){
    var custom by remember{mutableStateOf(false)}
    val category=item.text("group")
    val template=forms[category]?.drop(5).orEmpty()
-   Box{
-    TextButton(onClick={choosing=true},modifier=Modifier.fillMaxWidth()){
-     Text("分类",Modifier.weight(1f));Text(category.ifEmpty{"未分类"}+" ▾")
+   val focus=androidx.compose.ui.platform.LocalFocusManager.current
+   Panel{
+    Row(Modifier.fillMaxWidth().clickable{focus.clearFocus();choosing=!choosing}.padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+     CategoryMark(category)
+     Column(Modifier.weight(1f).padding(horizontal=12.dp)){
+      Text("分类",fontSize=12.sp,color=subdued)
+      Text(category.ifEmpty{"选择分类"},fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
+     }
+     Box(Modifier.rotate(if(choosing)180f else 0f)){Glyph("ChevronDown",19,subdued)}
     }
-    DropdownMenu(expanded=choosing,onDismissRequest={choosing=false}){
-     (forms.keys+groups).forEach{g->DropdownMenuItem(text={Text(g)},onClick={choosing=false;custom=false;change("group",g)})}
-     DropdownMenuItem(text={Text("自定义分类")},onClick={choosing=false;custom=true;change("group","")})
-     DropdownMenuItem(text={Text("移出分类")},onClick={choosing=false;custom=false;change("group","")})
+    androidx.compose.animation.AnimatedVisibility(visible=choosing,
+     enter=androidx.compose.animation.expandVertically(expandFrom=Alignment.Top,animationSpec=androidx.compose.animation.core.tween(165)),
+     exit=androidx.compose.animation.shrinkVertically(shrinkTowards=Alignment.Top,animationSpec=androidx.compose.animation.core.tween(130))){
+     Column(Modifier.padding(start=12.dp,end=12.dp,bottom=10.dp)){
+      (forms.keys+groups).toList().chunked(2).forEach{pair->
+       Row{
+        pair.forEach{g->
+         val selected=g==category
+         val shape=RoundedCornerShape(14.dp)
+         Row(Modifier.weight(1f).padding(3.dp).clip(shape)
+          .background(if(selected)accent.copy(.10f) else subdued.copy(.06f))
+          .border(1.dp,if(selected)accent else Color.Transparent,shape)
+          .clickable{choosing=false;custom=false;if(!selected)change("group",g)}
+          .padding(horizontal=9.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+          CategoryMark(g,true)
+          Text(g,Modifier.padding(start=7.dp).weight(1f),fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+          if(selected)Glyph("Check",15,accent)
+         }
+        }
+        if(pair.size==1)Spacer(Modifier.weight(1f))
+       }
+      }
+      Row{
+       TextButton(onClick={choosing=false;custom=true}){Glyph("Plus",16);Text(" 自定义分类")}
+       Spacer(Modifier.weight(1f))
+       TextButton(onClick={choosing=false;custom=false;change("group","")}){Text("移出分类",color=subdued)}
+      }
+     }
     }
    }
    if(custom)Input("分类名称",category){change("group",it)}
