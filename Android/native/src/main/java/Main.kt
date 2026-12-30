@@ -208,11 +208,9 @@ open class Main:ComponentActivity(){
        window.decorView.requestApplyInsets()
       }
      }
-     val palette=if(dark)listOf(0xff202139,0xff121923,0xff101621) else listOf(0xffdceaff,0xffeff4fd,0xfff2f5fc)
-     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.map{Color(it)})).drawBehind{
-      drawRect(Brush.radialGradient(listOf(Color(0x2430daff),Color.Transparent),Offset.Zero,310.dp.toPx()))
-      drawRect(Brush.radialGradient(listOf(Color(0x236b66ff),Color.Transparent),Offset(size.width,0f),320.dp.toPx()))
-     },contentAlignment=Alignment.TopCenter){
+     // Surface already paints the full window. Avoid three more full-screen
+     // gradient passes on every frame of a gesture.
+     Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter){
       if(db==null)Gate() else Library(db!!)
       Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom=92.dp)){Notice()}
      }
@@ -414,7 +412,7 @@ open class Main:ComponentActivity(){
   }
  }
  @Composable private fun Panel(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit){
-  Column(modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp)).background(surfaceColor),content=content)
+  Column(modifier.fillMaxWidth().clip(RoundedCornerShape(23.dp)).background(surfaceColor.copy(alpha=1f)),content=content)
  }
  @Composable private fun Round(id:String,label:String,filled:Boolean=false,enabled:Boolean=true,action:()->Unit){
   Box(Modifier.size(44.dp).clip(CircleShape).then(if(filled&&!readOnly)Modifier.background(ocean) else Modifier.background(surfaceColor)).clickable(enabled=enabled,onClick=action),contentAlignment=Alignment.Center){
@@ -633,7 +631,7 @@ open class Main:ComponentActivity(){
   Scaffold(containerColor=Color.Transparent,modifier=Modifier.imePadding(),bottomBar={
    if(page.isEmpty()&&edit==null&&current==null&&!WindowInsets.isImeVisible){
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=16.dp,vertical=9.dp),contentAlignment=Alignment.Center){
-     Row(Modifier.widthIn(max=440.dp).fillMaxWidth().shadow(6.dp,CircleShape,spotColor=Color(0x33244a90)).background(surfaceColor).padding(5.dp)){
+     Row(Modifier.widthIn(max=440.dp).fillMaxWidth().background(surfaceColor,CircleShape).padding(5.dp)){
       tabs.forEachIndexed{i,title->
        val on=tab==i
        val color=if(on)accent else subdued
@@ -747,7 +745,7 @@ open class Main:ComponentActivity(){
        if(tab==2){
         if(!naming){
         item{
-         Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(ocean).drawBehind{
+         Column(Modifier.fillMaxWidth().padding(bottom=17.dp).clip(RoundedCornerShape(26.dp)).background(Color(0xff2554c7)).drawBehind{
           repeat(4){drawCircle(Color.White.copy(.16f),radius=(62+it*24).dp.toPx(),center=Offset(this.size.width*.94f,0f),style=Stroke(1.dp.toPx()))}
          }.padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
           Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -755,7 +753,7 @@ open class Main:ComponentActivity(){
            Text("随机密码",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Medium)
            IconButton(enabled=!writing,onClick={roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
           }
-          Text(if(revealed)generated else "•••• •••• •••• ••••",modifier=Modifier.fillMaxWidth(),minLines=3,color=Color.White,fontSize=18.sp,lineHeight=23.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
+          Text(if(revealed)generated else "•••• •••• •••• ••••",modifier=Modifier.fillMaxWidth(),minLines=if(revealed)3 else 1,color=Color.White,fontSize=18.sp,lineHeight=23.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
           Button(onClick={copy(generated)},modifier=Modifier.fillMaxWidth().height(46.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff2065e7))){
            Glyph("Copy",18);Spacer(Modifier.width(8.dp));Text("复制密码")
           }
