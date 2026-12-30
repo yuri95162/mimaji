@@ -47,7 +47,17 @@ cp "$GITHUB_WORKSPACE/iOS/sample.json" src/main/assets/
 python3 - <<'PY'
 from pathlib import Path
 p=Path('src/main/java/Main.kt')
-s=p.read_text().replace('  setContent{','''  check(device.saveSession("sid=synthetic"))
+s=p.read_text().replace('  setContent{','''  if(intent.getStringExtra("shot")=="baseline"){
+   val control=android.widget.SeekBar(this).apply{
+    max=5200
+    contentDescription="baseline"
+   }
+   setContentView(android.widget.FrameLayout(this).apply{
+    addView(control,android.widget.FrameLayout.LayoutParams(-1,150,android.view.Gravity.CENTER))
+   })
+   return
+  }
+  check(device.saveSession("sid=synthetic"))
   check(Device(this,host).restoreSession()=="sid=synthetic")
   check(Device(this,"https://other.invalid").restoreSession()==null)
   device.clearSession()
@@ -227,9 +237,9 @@ assert "安全检查" in dump()
 hit("返回")
 assert "自动锁定" in dump()
 width,height=map(int,re.findall(r"(\d+)x(\d+)",subprocess.check_output(["adb","shell","wm","size"],text=True))[-1])
-for _ in range(3):
+for _ in range(8):
  if 'text="回收站  ·  0"' in open("page.xml").read():break
- subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*2//3),str(width//2),str(height//3),"450"],check=True)
+ subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*2//3),str(width//2),str(height//3),"1100"],check=True)
  dump()
 hit("回收站  ·  0")
 assert "回收站为空" in dump()
@@ -253,6 +263,7 @@ def swipe(a,b):
  subprocess.run(["adb","shell","input","swipe",str(a),y,str(b),y,"950"],check=True)
 swipe(left+15,right-5)
 assert "64 位" in dump()
+print("GENERATOR_SLIDER")
 subprocess.run(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal","reset"],stdout=subprocess.DEVNULL)
 for _ in range(3):
  swipe(right-5,left+5)
@@ -282,6 +293,18 @@ time.sleep(7)
 capture("dark")
 subprocess.run(["adb","shell","cmd","uimode","night","no"],check=True)
 time.sleep(4)
+subprocess.run(["adb","shell","am","force-stop","cn.mimaji.personal"],check=True)
+subprocess.run(["adb","shell","am","start","-W","-n","cn.mimaji.personal/.Main","--es","shot","baseline"],check=True)
+assert 'baseline' in dump()
+y=str(height//2)
+swipe(left+15,right-5)
+print("SYSTEM_SLIDER")
+subprocess.run(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal","reset"],stdout=subprocess.DEVNULL)
+for _ in range(3):
+ swipe(right-5,left+5)
+ swipe(left+5,right-5)
+stats=subprocess.check_output(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal"],text=True)
+print("\n".join(x for x in stats.splitlines() if "frames" in x or "percentile:" in x)[:600])
 PY
  fi
 done

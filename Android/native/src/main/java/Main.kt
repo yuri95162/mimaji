@@ -1412,20 +1412,25 @@ open class Main:ComponentActivity(){
    Glyph(icon,if(small)17 else 22,tint)
   }
  }
- @Composable private fun LengthLabel(preview:IntState){
-  Text("${preview.intValue} 位",Modifier.widthIn(min=56.dp).background(accent.copy(.09f),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),color=accent,fontWeight=FontWeight.Bold)
- }
- // Track pixels in the platform widget. Only commit the chosen length on release.
+ // The native counter has fixed bounds. Dragging never writes Compose state.
  @Composable private fun LengthBar(length:Int,enabled:Boolean,commit:(Int)->Unit){
   val latest by rememberUpdatedState(commit)
-  val preview=remember{mutableIntStateOf(length)}
   val tint=accent.toArgb()
-  Row(verticalAlignment=Alignment.CenterVertically){
-   Text("密码长度",Modifier.weight(1f))
-   LengthLabel(preview)
-  }
-  androidx.compose.ui.viewinterop.AndroidView(modifier=Modifier.fillMaxWidth().height(52.dp),factory={ctx->
-   object:android.widget.SeekBar(ctx){
+  val ink=LocalContentColor.current.toArgb()
+  androidx.compose.ui.viewinterop.AndroidView(modifier=Modifier.fillMaxWidth().height(86.dp).graphicsLayer(),factory={ctx->
+   val density=ctx.resources.displayMetrics.density
+   fun dp(n:Int)=(density*n).toInt()
+   val title=android.widget.TextView(ctx).apply{text="密码长度";textSize=16f;gravity=android.view.Gravity.CENTER_VERTICAL}
+   val counter=android.widget.TextView(ctx).apply{
+    textSize=16f
+    gravity=android.view.Gravity.CENTER
+    setTypeface(null,android.graphics.Typeface.BOLD)
+   }
+   val header=android.widget.LinearLayout(ctx).apply{
+    addView(title,android.widget.LinearLayout.LayoutParams(0,-1,1f))
+    addView(counter,dp(66),-1)
+   }
+   val track=object:android.widget.SeekBar(ctx){
     override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
      if(isEnabled && event.actionMasked==android.view.MotionEvent.ACTION_DOWN)parent?.requestDisallowInterceptTouchEvent(true)
      return super.onTouchEvent(event)
@@ -1439,8 +1444,9 @@ open class Main:ComponentActivity(){
      override fun onStartTrackingTouch(bar:android.widget.SeekBar){dragging=true}
      override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,user:Boolean){
       if(user){
-       preview.intValue=12+(p+50)/100
-       if(!dragging)latest(preview.intValue)
+       val n=12+(p+50)/100
+       if(counter.tag!=n){counter.tag=n;counter.text="$n 位"}
+       if(!dragging)latest(n)
       }
      }
      override fun onStopTrackingTouch(bar:android.widget.SeekBar){
@@ -1449,14 +1455,28 @@ open class Main:ComponentActivity(){
      }
     })
    }
-  },update={bar->
+   android.widget.LinearLayout(ctx).apply{
+    orientation=android.widget.LinearLayout.VERTICAL
+    addView(header,-1,dp(32))
+    addView(track,-1,dp(54))
+   }
+  },update={container->
+   val header=container.getChildAt(0) as android.widget.LinearLayout
+   val counter=header.getChildAt(1) as android.widget.TextView
+   val bar=container.getChildAt(1) as android.widget.SeekBar
+   (header.getChildAt(0) as android.widget.TextView).setTextColor(ink)
    bar.isEnabled=enabled
    if(bar.tag!=length){
-    preview.intValue=length
+    counter.tag=length;counter.text="$length 位"
     bar.tag=length
     bar.progress=(length-12)*100
    }
    if(bar.thumbTintList?.defaultColor!=tint){
+    counter.setTextColor(tint)
+    counter.background=android.graphics.drawable.GradientDrawable().apply{
+     setColor((tint and 0xffffff) or 0x18000000)
+     cornerRadius=10*container.resources.displayMetrics.density
+    }
     bar.thumbTintList=android.content.res.ColorStateList.valueOf(tint)
     bar.progressTintList=bar.thumbTintList
    }
