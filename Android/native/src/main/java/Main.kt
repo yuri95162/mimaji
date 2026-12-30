@@ -656,7 +656,7 @@ open class Main:ComponentActivity(){
      if(edit!=null)Button(enabled=!busy&&!editConflict&&edit.title()!="未命名",onClick={
     val groupName=edit.text("group").trim()
     if(groupName in listOf("全部","收藏","回收站")&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
-     message="该名称已用于系统分类，请换个分组名";return@Button
+     message="该名称已用于系统分类，请换个分类名";return@Button
     }
     val result=JSONObject(edit.toString()).put("group",groupName)
     for(k in listOf("fields","refs")){
@@ -763,8 +763,9 @@ open class Main:ComponentActivity(){
         item{
          Panel{
           Column(Modifier.padding(horizontal=18.dp,vertical=12.dp)){
-           Row{Text("密码长度",Modifier.weight(1f));Text(size.toString(),color=accent,fontWeight=FontWeight.Bold)}
-           Slider(enabled=!writing,value=size.toFloat(),onValueChange={if(size!=it.toInt()){size=it.toInt();roll()}},valueRange=12f..64f,
+           var position by remember(size){mutableFloatStateOf(size.toFloat())}
+           Row{Text("密码长度",Modifier.weight(1f));Text((position+0.5f).toInt().toString(),color=accent,fontWeight=FontWeight.Bold)}
+           Slider(enabled=!writing,value=position,onValueChange={position=it},onValueChangeFinished={val next=(position+0.5f).toInt();if(size!=next){size=next;roll()}},valueRange=12f..64f,
             thumb={Box(Modifier.size(25.dp).shadow(4.dp,CircleShape).background(Color.White).border(1.dp,subdued.copy(.10f),CircleShape))},
             track={state->
              Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(accent.copy(.14f))){
@@ -790,7 +791,7 @@ open class Main:ComponentActivity(){
        if(filtered.isEmpty()&&tab==0)item{
         Column(Modifier.fillMaxWidth().padding(vertical=54.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)){
          Box(Modifier.background(accent.copy(.09f),CircleShape).padding(20.dp)){Glyph("SearchX",32,accent)}
-         Text(when{term.isNotEmpty()->"没有匹配的账号";filter=="收藏"->"还没有收藏";filter=="全部"->"暂无记录";else->"当前分组暂无记录"},fontWeight=FontWeight.Bold)
+         Text(when{term.isNotEmpty()->"没有匹配的账号";filter=="收藏"->"还没有收藏";filter=="全部"->"暂无记录";else->"当前分类暂无记录"},fontWeight=FontWeight.Bold)
          when{
           term.isNotEmpty()->TextButton(onClick={focus.clearFocus();query=""}){Text("清空搜索")}
           filter!="全部"->TextButton(onClick={focus.clearFocus();filter="全部";query=""}){Text("查看全部记录")}
@@ -1128,7 +1129,7 @@ open class Main:ComponentActivity(){
    Column(Modifier.fillMaxWidth().padding(horizontal=22.dp).imePadding().navigationBarsPadding()){
     Text("移动 "+picked.size+" 项",fontWeight=FontWeight.Bold,fontSize=21.sp)
     Spacer(Modifier.height(12.dp))
-    Input("输入新分组名称",target){target=it}
+    Input("输入新分类名称",target){target=it}
     LazyColumn(Modifier.weight(1f,false)){
      items(groups){g->Row(Modifier.fillMaxWidth().clickable{target=g}.padding(14.dp)){
       Text(g,Modifier.weight(1f),color=if(target==g)accent else LocalContentColor.current)
@@ -1136,7 +1137,7 @@ open class Main:ComponentActivity(){
      }}
     }
     Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
-     TextButton(enabled=active,onClick={target="";moving=false;applyBatch("group")}){Text("移出分组")}
+     TextButton(enabled=active,onClick={target="";moving=false;applyBatch("group")}){Text("移出分类")}
      Button(enabled=active&&target.isNotBlank()&&target.trim() !in listOf("全部","收藏","回收站"),onClick={moving=false;applyBatch("group")}){Text("确认移动")}
     }
    }
@@ -1144,9 +1145,9 @@ open class Main:ComponentActivity(){
   Input("搜索平台、名称或账号",search){search=it;picked=emptySet()}
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    Box(Modifier.weight(1f)){
-    TextButton(onClick={filtering=true}){Text((group?.ifEmpty{"未分组"}?:"全部分组")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
+    TextButton(onClick={filtering=true}){Text((group?.ifEmpty{"未分类"}?:"全部分类")+" ▾",maxLines=1,overflow=TextOverflow.Ellipsis)}
     DropdownMenu(expanded=filtering,onDismissRequest={filtering=false}){
-     (listOf<String?>(null,"")+groups).forEach{g->DropdownMenuItem(text={Text(g?.ifEmpty{"未分组"}?:"全部分组")},onClick={filtering=false;group=g;picked=emptySet()})}
+     (listOf<String?>(null,"")+groups).forEach{g->DropdownMenuItem(text={Text(g?.ifEmpty{"未分类"}?:"全部分类")},onClick={filtering=false;group=g;picked=emptySet()})}
     }
    }
    Text("已选 "+picked.size,color=subdued,fontSize=14.sp)
@@ -1162,14 +1163,14 @@ open class Main:ComponentActivity(){
       Mark(r,38)
       Column(Modifier.weight(1f)){
        Text(r.displayTitle(revealed),fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
-       Text(if(revealed&&r.text("user").isNotEmpty())r.text("user") else r.text("group").ifEmpty{"未分组"},fontSize=14.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
+       Text(if(revealed&&r.text("user").isNotEmpty())r.text("user") else r.text("group").ifEmpty{"未分类"},fontSize=14.sp,color=subdued,maxLines=1,overflow=TextOverflow.Ellipsis)
       }
      }
      if(i<visible.lastIndex)DividerLine(96)
     }
    }
    Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(18.dp)){
-    Button(enabled=active,modifier=Modifier.weight(1f).height(48.dp),onClick={target="";moving=true}){Text("移动分组")}
+    Button(enabled=active,modifier=Modifier.weight(1f).height(48.dp),onClick={target="";moving=true}){Text("移动分类")}
     Box{
      TextButton(enabled=active,onClick={more=true}){Text("更多  ···")}
      DropdownMenu(expanded=more,onDismissRequest={more=false}){
@@ -1367,7 +1368,7 @@ open class Main:ComponentActivity(){
     val active=fields.filter{(k,_)->k!="platform"&&k!="totp"&&(r.text(k).isNotEmpty()||(k=="link"&&u!=null))}
     for((k,t) in active){
      if(k!=active.keys.first())DividerLine(16)
-     Value(t,if(k=="link" && u!=null)u.toString() else r.text(k),k=="pass",if(k=="link")u else null)
+     Value(captionFor(r,k,t),if(k=="link" && u!=null)u.toString() else r.text(k),k=="pass",if(k=="link")u else null)
     }
    }
    if(r.text("totp")!=""||mailbox(r).isNotBlank())Panel{Otp(r,tick)}
@@ -1390,7 +1391,19 @@ open class Main:ComponentActivity(){
    IconButton(onClick={copy(value)}){Glyph("Copy",19,subdued,"复制")}
   }
  }
- private val fields=mapOf("platform" to "平台","user" to "账号","pass" to "密码","link" to "网址","name" to "名称","group" to "分组","totp" to "验证码密钥","tags" to "标签","note" to "备注")
+ private val forms=mapOf(
+"登录账号" to listOf("账号", "平台", "账号", "密码", "网址"),
+"银行账户" to listOf("银行账户", "银行名称", "网银用户名", "网银登录密码", "网银网址", "持卡人", "银行卡号 / 账号", "开户行", "预留手机号"),
+"API" to listOf("API", "服务名称", "项目 / 应用", "登录密码", "接口地址", "Key ID", "API Key", "Secret", "权限范围"),
+"邮箱" to listOf("邮箱", "邮箱服务商", "邮箱地址", "邮箱密码", "登录网址", "应用专用密码", "恢复邮箱", "IMAP 服务器", "SMTP 服务器"),
+"证件" to listOf("证件", "证件类型", "持有人", "查询密码", "查询网址", "证件号码", "签发机关", "签发日期", "有效期至"),
+"无线网络" to listOf("无线网络", "网络名称 / SSID", "管理账号", "Wi-Fi 密码", "管理地址", "加密方式", "安装位置")
+ )
+ private fun captionFor(r:JSONObject,k:String,fallback:String):String{
+  val i=listOf("platform","user","pass","link").indexOf(k)
+  return if(i<0)fallback else forms[r.text("group")]?.get(i+1)?:fallback
+ }
+ private val fields=mapOf("platform" to "平台","user" to "账号","pass" to "密码","link" to "网址","name" to "名称","group" to "分类","totp" to "验证码密钥","tags" to "标签","note" to "备注")
  @Composable private fun Editor(r:JSONObject,groups:List<String>){
   var item by remember(r.text("uid")){mutableStateOf(JSONObject(r.toString()))}
   fun change(k:String,value:Any){
@@ -1403,20 +1416,48 @@ open class Main:ComponentActivity(){
    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Mark(item,62)}
    var more by remember(r.text("uid")){mutableStateOf(false)}
    val hasOriginal=remember(r.text("uid")){r.text("legacyRaw").isNotEmpty()}
+   var choosing by remember{mutableStateOf(false)}
+   var custom by remember{mutableStateOf(false)}
+   val category=item.text("group")
+   val template=forms[category]?.drop(5).orEmpty()
+   Box{
+    TextButton(onClick={choosing=true},modifier=Modifier.fillMaxWidth()){
+     Text("分类",Modifier.weight(1f));Text(category.ifEmpty{"未分类"}+" ▾")
+    }
+    DropdownMenu(expanded=choosing,onDismissRequest={choosing=false}){
+     (forms.keys+groups).forEach{g->DropdownMenuItem(text={Text(g)},onClick={choosing=false;custom=false;change("group",g)})}
+     DropdownMenuItem(text={Text("自定义分类")},onClick={choosing=false;custom=true;change("group","")})
+     DropdownMenuItem(text={Text("移出分类")},onClick={choosing=false;custom=false;change("group","")})
+    }
+   }
+   if(custom)Input("分类名称",category){change("group",it)}
    for(extra in listOf(false,true)){
+    if(extra && template.isNotEmpty())Panel{
+     template.forEach{name->
+      val a=item.optJSONArray("fields")?:JSONArray()
+      val index=(0 until a.length()).firstOrNull{a.getJSONObject(it).text("name")==name}
+      androidx.compose.runtime.key(name){
+       Input(name,index?.let{a.getJSONObject(it).text("value")}.orEmpty(),!revealed){value->
+        val next=JSONArray(a.toString())
+        val field=if(index==null)JSONObject().put("name",name).also{next.put(it)} else next.getJSONObject(index)
+        field.put("value",value).put("secret",true)
+        change("fields",next)
+       }
+      }
+     }
+    }
     if(extra){
      TextButton(onClick={more=!more},modifier=Modifier.fillMaxWidth()){
       Text("更多信息",Modifier.weight(1f));Text(if(more)"收起" else "展开")
      }
      if(!more)continue
     }
-    val list=fields.entries.filter{(it.key in listOf("platform","user","pass","link","group")) != extra}
+    val list=fields.entries.filter{it.key!="group" && (it.key in listOf("platform","user","pass","link","group")) != extra}
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
-      androidx.compose.runtime.key(k){Input(t,item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}}
+      androidx.compose.runtime.key(k){Input(captionFor(item,k,t),item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}}
       if(k=="pass")TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
-      if(k=="group")Row(Modifier.horizontalScroll(rememberScrollState())){TextButton(onClick={change("group","")}){Text("移出分组")};groups.forEach{g->TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,g);checkpoint(item)}){Text(g)}}}
      }
     }
    }
@@ -1437,7 +1478,7 @@ open class Main:ComponentActivity(){
     Text(if(k=="fields")"自定义字段" else "关联信息",color=subdued)
     for(i in 0 until a.length()){
      val field=a.getJSONObject(i)
-     if(k=="fields"&&field.text("name")=="取码邮箱")continue
+     if(k=="fields"&&(field.text("name")=="取码邮箱" || field.text("name") in template))continue
      fun modify(prop:String,value:String){
       val current=JSONArray(item.getJSONArray(k).toString())
       current.getJSONObject(i).put(prop,value);change(k,current)

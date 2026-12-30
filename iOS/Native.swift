@@ -199,6 +199,21 @@ struct PrivacyControl:View{
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
  }
 }
+private struct LengthControl:View {
+ @Binding var count:Int
+ @State private var position=20.0
+ @State private var dragging=false
+ var body:some View {
+  HStack{Text("密码长度");Spacer();Text(String(Int(position.rounded()))).bold().foregroundColor(.blue).monospacedDigit()}
+  Slider(value:$position,in:12...64,onEditingChanged:{active in
+   dragging=active
+   if !active{count=Int(position.rounded())}
+  }).accessibilityLabel("密码长度").accessibilityValue("\(Int(position.rounded())) 位")
+   .onAppear{position=Double(count)}
+   .onChange(of:position){value in if !dragging{count=Int(value.rounded())}}
+ }
+}
+
 struct NativeLibrary:View {
  @EnvironmentObject var v:Vault
  @State private var tab=0
@@ -379,7 +394,7 @@ struct NativeLibrary:View {
        }else if k=="state"{
         let label=["active":"可用","used":"已用","off":"停用"][r.str(k)] ?? r.str(k)
         field("状态",label,false)
-       }else{field(names[k] ?? k,r.str(k),k=="pass")}
+       }else{field(captionFor(k,r),r.str(k),k=="pass")}
        if k != keys.last{Divider().padding(.leading,16)}
       }
      }.panel()
@@ -439,7 +454,7 @@ struct NativeLibrary:View {
     }else if filter=="全部" || filter=="回收站"{
      Placeholder(icon:filter=="全部" ? "key":"trash",title:filter=="全部" ? "暂无记录":"回收站为空",hint:filter=="全部" ? "点右上角加号创建记录":"已移除的记录会保留在这里")
     }else{
-     Placeholder(icon:filter=="收藏" ? "star":"folder",title:filter=="收藏" ? "还没有收藏":"当前分组暂无记录",hint:"切换到全部查看其他账号")
+     Placeholder(icon:filter=="收藏" ? "star":"folder",title:filter=="收藏" ? "还没有收藏":"当前分类暂无记录",hint:"切换到全部查看其他账号")
      Button("查看全部记录"){filter="全部";query=""}.buttonStyle(.bordered).buttonBorderShape(.capsule)
     }
    }
@@ -489,8 +504,7 @@ struct NativeLibrary:View {
     Button{copy(generated)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
    }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
    VStack(spacing:10){
-    HStack{Text("密码长度");Spacer();Text("\(count)").bold().foregroundColor(.blue).monospacedDigit()}
-    Slider(value:Binding(get:{Double(count)},set:{count=Int($0);roll()}),in:12...64,step:1)
+    LengthControl(count:$count).onChange(of:count){_ in roll()}
     Divider()
     Toggle("包含特殊符号",isOn:$symbols).onChange(of:symbols){_ in roll()}
    }.padding(18).panel()
@@ -705,7 +719,7 @@ struct NativeLibrary:View {
  }
 }
 extension Dictionary where Key==String,Value==Any{var identity:String{str("uid")}}
-let names=["platform":"平台","name":"名称","user":"账号","pass":"密码","link":"网址","group":"分组","totp":"验证码密钥","note":"备注","expires":"到期时间","tags":"标签","state":"状态"]
+let names=["platform":"平台","name":"名称","user":"账号","pass":"密码","link":"网址","group":"分类","totp":"验证码密钥","note":"备注","expires":"到期时间","tags":"标签","state":"状态"]
 struct FillDiagnostics:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
@@ -829,7 +843,7 @@ struct RelatedEditor:View {
   ForEach(["fields","refs"],id:\.self){k in
    Section(k=="fields" ? "自定义字段":"关联信息"){
     ForEach(list(k).indices,id:\.self){i in
-     if k != "fields" || list(k)[i].str("name") != "取码邮箱"{
+     if k != "fields" || (list(k)[i].str("name") != "取码邮箱" && !(forms[d.row.str("group")]?.dropFirst(5).contains(list(k)[i].str("name")) ?? false)){
       VStack(alignment:.leading){
        HStack{
         TextField("字段名称",text:binding(k,i,"name"))
@@ -845,6 +859,79 @@ struct RelatedEditor:View {
   }
  }
 }
+private let categories=["登录账号", "银行账户", "API", "邮箱", "证件", "无线网络"]
+private let forms:[String:[String]]=[
+"登录账号":["账号", "平台", "账号", "密码", "网址"],
+"银行账户":["银行账户", "银行名称", "网银用户名", "网银登录密码", "网银网址", "持卡人", "银行卡号 / 账号", "开户行", "预留手机号"],
+"API":["API", "服务名称", "项目 / 应用", "登录密码", "接口地址", "Key ID", "API Key", "Secret", "权限范围"],
+"邮箱":["邮箱", "邮箱服务商", "邮箱地址", "邮箱密码", "登录网址", "应用专用密码", "恢复邮箱", "IMAP 服务器", "SMTP 服务器"],
+"证件":["证件", "证件类型", "持有人", "查询密码", "查询网址", "证件号码", "签发机关", "签发日期", "有效期至"],
+"无线网络":["无线网络", "网络名称 / SSID", "管理账号", "Wi-Fi 密码", "管理地址", "加密方式", "安装位置"]
+]
+private func captionFor(_ key:String,_ row:Row)->String{
+ if let i=["platform","user","pass","link"].firstIndex(of:key),let form=forms[row.str("group")]{return form[i+1]}
+ return names[key] ?? key
+}
+private struct CategoryFields:View{
+ @EnvironmentObject var v:Vault
+ @Binding var d:Draft
+ @State private var creating=false
+ @State private var custom=""
+ var basic:some View{
+    Section("基本信息"){ForEach(["platform","user","pass","link"],id:\.self){k in
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
+     VStack(alignment:.leading){Text(captionFor(k,d.row)).font(.caption).foregroundStyle(.secondary)
+      if k != "platform" && k != "group" && !v.shown{SecureField("未填写",text:text).id(k)}
+      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
+     }
+    }
+    Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
+    }
+ }
+ var category:String{d.row.str("group")}
+ func choose(_ value:String){
+  d.row["group"]=value
+  v.checkpoint(d.row,tag:d.tag)
+ }
+ func binding(_ name:String)->Binding<String>{
+  Binding(get:{(d.row["fields"] as? [Row])?.first{$0.str("name")==name}?.str("value") ?? ""},set:{value in
+   var fields=d.row["fields"] as? [Row] ?? []
+   if let i=fields.firstIndex(where:{$0.str("name")==name}){fields[i]["value"]=value;fields[i]["secret"]=true}
+   else if !value.isEmpty{fields.append(["name":name,"value":value,"secret":true])}
+   d.row["fields"]=fields
+   v.lastAction=ProcessInfo.processInfo.systemUptime
+   v.checkpoint(d.row,tag:d.tag)
+  })
+ }
+ var body:some View{
+  Section{
+   Menu{
+    ForEach(categories,id:\.self){g in Button(g){choose(g)}}
+    Divider()
+    ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !categories.contains($0)})).sorted(),id:\.self){g in Button(g){choose(g)}}
+    Button("自定义分类"){custom="";creating=true}
+    Button("移出分类"){choose("")}
+   }label:{HStack{Label("分类",systemImage:"square.grid.2x2");Spacer();Text(category.isEmpty ? "未分类":category);Image(systemName:"chevron.up.chevron.down").font(.caption)}}
+   .alert("自定义分类",isPresented:$creating){
+    TextField("分类名称",text:$custom)
+    Button("取消",role:.cancel){}
+    Button("确定"){choose(custom.trimmingCharacters(in:.whitespacesAndNewlines))}.disabled(custom.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+   }
+  }
+  basic
+  if let form=forms[category],form.count>5{
+   Section(category+"信息"){
+    ForEach(Array(form.dropFirst(5)),id:\.self){name in
+     VStack(alignment:.leading){
+      Text(name).font(.caption).foregroundStyle(.secondary)
+      if v.shown{TextField("未填写",text:binding(name),axis:.vertical).textInputAutocapitalization(.never).autocorrectionDisabled()}
+      else{SecureField("未填写",text:binding(name))}
+     }
+    }
+   }
+  }
+ }
+}
 struct Editor:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
@@ -856,16 +943,7 @@ struct Editor:View{
   NavigationStack{
    Form{
     Section{HStack{Spacer();Mark(row:d.row,size:62);Spacer()}}.listRowBackground(Color.clear)
-    Section("登录信息"){ForEach(["platform","user","pass","link","group"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
-     VStack(alignment:.leading){Text(names[k] ?? k).font(.caption).foregroundStyle(.secondary)
-      if k != "platform" && k != "group" && !v.shown{SecureField("未填写",text:text).id(k)}
-      else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
-     }
-    }
-    Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
-    Menu("选择已有分组"){Button("移出分组"){d.row["group"]="";v.checkpoint(d.row,tag:d.tag)};ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
-    }
+    CategoryFields(d:$d)
     Section{
      DisclosureGroup("更多信息",isExpanded:$more){
 
@@ -906,7 +984,7 @@ struct Editor:View{
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
      let group=row.str("group").trimmingCharacters(in:.whitespacesAndNewlines)
-     if ["全部","收藏","回收站"].contains(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="该名称已用于系统分类，请换个分组名";return}
+     if ["全部","收藏","回收站"].contains(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="该名称已用于系统分类，请换个分类名";return}
      row["group"]=group
      for k in ["fields","refs"]{
       row[k]=(row[k] as? [Row] ?? []).filter{field in
@@ -1247,10 +1325,10 @@ struct OrganizePanel:View {
    VStack(spacing:0){
     HStack{
      Menu{
-      Button("全部分组"){source=nil;ids=[]}
-      Button("未分组"){source="";ids=[]}
+      Button("全部分类"){source=nil;ids=[]}
+      Button("未分类"){source="";ids=[]}
       ForEach(groups,id:\.self){g in Button(g){source=g;ids=[]}}
-     }label:{HStack{Text(source == "" ? "未分组":(source ?? "全部分组")).lineLimit(1);Image(systemName:"chevron.down").font(.caption)}}
+     }label:{HStack{Text(source == "" ? "未分类":(source ?? "全部分类")).lineLimit(1);Image(systemName:"chevron.down").font(.caption)}}
      Spacer()
      Button(!ids.isEmpty && ids.count==visible.count ? "取消全选":"全选"){
       ids=ids.count==visible.count ? []:Set(visible.map{$0.identity})
@@ -1265,7 +1343,7 @@ struct OrganizePanel:View {
         Mark(row:r,size:36)
         VStack(alignment:.leading,spacing:4){
          Text(v.shown ? r.caption:r.safeTitle).font(.headline).lineLimit(1)
-         Text(v.shown && !r.str("user").isEmpty ? r.str("user"):(r.str("group").isEmpty ? "未分组":r.str("group"))).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+         Text(v.shown && !r.str("user").isEmpty ? r.str("user"):(r.str("group").isEmpty ? "未分类":r.str("group"))).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer()
        }.frame(minHeight:48).contentShape(Rectangle())
@@ -1279,7 +1357,7 @@ struct OrganizePanel:View {
     .toolbar{ToolbarItem(placement:.cancellationAction){Button("取消"){dismiss()}}}
     .safeAreaInset(edge:.bottom){
      HStack(spacing:18){
-      Button{dest="";moving=true}label:{Label("移动分组",systemImage:"folder").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
+      Button{dest="";moving=true}label:{Label("移动分类",systemImage:"folder").frame(maxWidth:.infinity,minHeight:34)}.buttonStyle(.borderedProminent)
       Menu{
        Button("收藏"){apply("fav")}
        Button("取消收藏"){apply("unfav")}
@@ -1292,11 +1370,11 @@ struct OrganizePanel:View {
     .sheet(isPresented:$moving){
      NavigationStack{
       Form{
-       Section("新建或选择分组"){TextField("输入新分组名称",text:$dest)}
+       Section("新建或选择分类"){TextField("输入新分类名称",text:$dest)}
        Section{
         ForEach(groups,id:\.self){g in Button{dest=g}label:{HStack{Text(g);Spacer();if g==target{Image(systemName:"checkmark")}}}}
        }
-       Button("移出分组"){dest="";moving=false;apply("group")}
+       Button("移出分类"){dest="";moving=false;apply("group")}
       }.navigationTitle("移动 \(ids.count) 项").navigationBarTitleDisplayMode(.inline)
        .toolbar{
         ToolbarItem(placement:.cancellationAction){Button("取消"){moving=false}}
