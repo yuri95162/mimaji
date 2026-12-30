@@ -97,7 +97,7 @@ function openFilters() {
     ['new', '最近更新'],
     ['recent', '最近复制（本次解锁）'],
     ['az', '按名称'],
-    ['group', '按分组'],
+    ['group', '按分类'],
   ];
   const content =
     select('sortChoice', '排序方式', choices, ordering) +
@@ -133,7 +133,7 @@ function updateBulk() {
 function bulkBar() {
   return (
     '<nav class="mob dock bulkbar">' +
-    action('batchGroup', '分组', '', 'Folder') +
+    action('batchGroup', '分类', '', 'Folder') +
     action('batchFav', '收藏', '', 'Star') +
     action('batchTrash', '回收站', 'danger', 'Trash2') +
     '</nav>'
@@ -245,7 +245,7 @@ function mobileEmpty() {
     title = '还没有动态验证码';
     body = info('编辑密码时，填写动态验证码密钥。');
   } else {
-    title = mode === 'fav' ? '还没有收藏' : '当前分组暂无记录';
+    title = mode === 'fav' ? '还没有收藏' : '当前分类暂无记录';
     body = action('mode', '查看全部', 'quiet', '', 'all');
   }
   return (

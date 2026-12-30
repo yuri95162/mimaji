@@ -674,7 +674,7 @@ open class Main:ComponentActivity(){
      if(tab==0&&!inner){
       TextButton(onClick={seedId="";page="批量整理"},enabled=!busy&&!readOnly,contentPadding=PaddingValues(0.dp),modifier=Modifier.width(42.dp)){Text("选择")}
       Round("ArrowUpDown",if(alphabetical)"恢复原顺序" else "按名称排序"){alphabetical=!alphabetical;message=if(alphabetical)"已按名称排序" else "已恢复原顺序"}
-      if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh()}
+      if(filter!="回收站")Round("Plus","新建",true,!readOnly&&!busy){editTag=tag;editing=fresh().apply{if(filter in groups)put("group",filter)}}
      }
 
     }
@@ -1452,12 +1452,17 @@ open class Main:ComponentActivity(){
      }
      if(!more)continue
     }
-    val list=fields.entries.filter{it.key!="group" && (it.key in listOf("platform","user","pass","link","group")) != extra}
+    val mainKeys=when(category){
+     "证件"->listOf("platform","user")
+     "API"->listOf("platform","user","link")
+     else->listOf("platform","user","pass","link")
+    }
+    val list=fields.entries.filter{it.key!="group" && (it.key in mainKeys) != extra}
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
       androidx.compose.runtime.key(k){Input(captionFor(item,k,t),item.text(k),!revealed&&k!="platform"&&k!="group"){change(k,it)}}
-      if(k=="pass")TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
+      if(k=="pass"&&!extra)TextButton(enabled=!busy,onClick={item=JSONObject(item.toString()).put(k,password(20));checkpoint(item)},modifier=Modifier.padding(start=6.dp)){Glyph("WandSparkles",18);Text(" 生成随机密码")}
      }
     }
    }
@@ -1478,7 +1483,7 @@ open class Main:ComponentActivity(){
     Text(if(k=="fields")"自定义字段" else "关联信息",color=subdued)
     for(i in 0 until a.length()){
      val field=a.getJSONObject(i)
-     if(k=="fields"&&(field.text("name")=="取码邮箱" || field.text("name") in template))continue
+     if(k=="fields"&&(field.text("name")=="取码邮箱" || (field.text("name") in template && (0 until i).none{a.getJSONObject(it).text("name")==field.text("name")})))continue
      fun modify(prop:String,value:String){
       val current=JSONArray(item.getJSONArray(k).toString())
       current.getJSONObject(i).put(prop,value);change(k,current)

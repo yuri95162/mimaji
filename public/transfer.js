@@ -8,7 +8,7 @@ function importCSV() {
   modal(
     '导入 CSV',
     info(
-      '选择带表头的 UTF-8 文件，支持账号、密码、网站、名称、备注、分组和 TOTP。密码保留空格，不自动识别成网址。',
+      '选择带表头的 UTF-8 文件，支持账号、密码、网站、名称、备注、分类和 TOTP。密码保留空格，不自动识别成网址。',
     ) +
       '<input id="csvfile" type="file" accept=".csv,.tsv">' +
       info('仅在本地解析。CSV 文件含明文密码，请妥善保管。'),
@@ -36,7 +36,7 @@ function importCSV() {
         totp: ['2fa', '2fa 密钥', 'totp', 'login_totp', 'otp'],
         note: ['备注', 'notes', 'note'],
         link: ['网站', '网址', 'url', 'link', 'login_uri', '地址'],
-        group: ['分组', 'group', 'folder'],
+        group: ['分类', '分组', 'group', 'folder'],
         tags: ['标签', 'tags'],
       };
       const head = lines.shift() || [],
@@ -124,7 +124,7 @@ function importCSV() {
                       user: '账号',
                       link: '网址',
                       note: '备注',
-                      group: '分组',
+                      group: '分类',
                       tags: '标签',
                       totp: '验证码密钥',
                     })[k] || '保密字段',
@@ -161,7 +161,7 @@ function batchDialog() {
       ? action('batchRestore', '恢复')
       : action('batchTrash', '回收站', 'secondary') +
           action('batchFav', '收藏', 'secondary') +
-          action('batchGroup', '移动分组'),
+          action('batchGroup', '移动分类'),
   );
   const count=$('#batchCount');
   function update(){
@@ -174,7 +174,7 @@ function batchDialog() {
   update();
 }
 function checkGroupName(name){
-  need(!['全部','收藏','回收站'].includes(name.trim()),'该名称已用于系统分类，请换个分组名');
+  need(!['全部','收藏','回收站'].includes(name.trim()),'该名称已用于系统分类，请换个分类名');
   return name.trim();
 }
 function doBatch(a) {
@@ -184,14 +184,14 @@ function doBatch(a) {
   need(ids.size, '请先选择记录');
   let msg = {
     batchFav: '加入收藏',
-    batchGroup: '移动分组',
+    batchGroup: '移动分类',
     batchTrash: '移至回收站',
     batchRestore: '恢复记录',
   }[a];
   modal(
     msg,
     info('将对选中的 ' + ids.size + ' 条记录执行操作。') +
-      (a === 'batchGroup' ? input('dest', '分组名称', '', '选择或输入新分组，留空移出分组').replace('<input ', '<input list="knownGroups" ') + '<datalist id="knownGroups">'+groupNames().map(g=>'<option value="'+esc(g)+'"></option>').join('')+'</datalist>' : ''),
+      (a === 'batchGroup' ? input('dest', '分类名称', '', '选择或输入新分类，留空移出分类').replace('<input ', '<input list="knownGroups" ') + '<datalist id="knownGroups">'+groupNames().map(g=>'<option value="'+esc(g)+'"></option>').join('')+'</datalist>' : ''),
     action('ok', '确定'),
     () =>
       commit(
@@ -268,7 +268,7 @@ function holdEditor() {
   if($('#rawNote'))r.legacyRaw=editorValue('rawNote');
   r.linkCleared=!r.link&&!!(editorSource.d.link||r.linkCleared||$('#link').dataset.edited);
   if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
-  r.fields = $$('#customs .custom').map(n=>readField(n,false));
+  r.fields = $$('#customs .custom').filter(n=>!n.dataset.template||keepField(n)).map(n=>readField(n,false));
   r.fields = withMailbox(r.fields, editorSource, false);
   draftBox = seal({ r, isNew: editorSource.isNew, etag }, key, salt).catch(() => null);
 }
@@ -301,8 +301,8 @@ function resolveImportGroups(rows) {
     const group=(r.group||'').trim();
     if(!['全部','收藏','回收站'].includes(group))continue;
     if(!choices.has(group)){
-      const next=prompt('导入分组「'+group+'」与系统分类重名。请输入新名称，取消将停止导入。','导入 · '+group)?.trim();
-      need(next && !['全部','收藏','回收站'].includes(next),'导入已取消，请使用非系统分组名');
+      const next=prompt('导入分类「'+group+'」与系统分类重名。请输入新名称，取消将停止导入。','导入 · '+group)?.trim();
+      need(next && !['全部','收藏','回收站'].includes(next),'导入已取消，请使用非系统分类名');
       choices.set(group,next);
     }
     r.group=choices.get(group);
@@ -336,20 +336,20 @@ function reviewPlan(rows){
 }
 function reviewHistory(){
  const plan=reviewPlan(db.rows);
- if(!plan.length)return toast('未发现完全重复的记录或可合并分组');
+ if(!plan.length)return toast('未发现完全重复的记录或可合并分类');
  const preview=plan.slice(0,200);
  const label=(x,i)=>{
-  const title=x.type==='copy'?'重复记录 · '+(isHidden()?'••••':x.label):'合并分组 · '+(isHidden()?'••••':x.name+' → '+(x.to||'未分组'));
+  const title=x.type==='copy'?'重复记录 · '+(isHidden()?'••••':x.label):'合并分类 · '+(isHidden()?'••••':x.name+' → '+(x.to||'未分类'));
   const desc=x.type==='copy'?(isHidden()?'':x.sub+' · ')+'保留首条，副本移入回收站':x.n+' 条记录，保留内容';
   return '<label class="reviewRow"><input type="checkbox" data-review="'+i+'"><span>'+esc(title)+'<small>'+esc(desc)+'</small></span></label>';
  };
- modal('重复记录与分组整理',info('找到 '+plan.length+' 项建议，本次显示 '+preview.length+' 项。只处理勾选项。密码、备注、历史或其他内容不同的记录会保留。分组合并后如需撤销，请从备份恢复。')+
+ modal('重复记录与分类整理',info('找到 '+plan.length+' 项建议，本次显示 '+preview.length+' 项。只处理勾选项。密码、备注、历史或其他内容不同的记录会保留。分类合并后如需撤销，请从备份恢复。')+
   preview.map(label).join(''),action('close','取消','secondary')+action('ok','处理所选'),async()=>{
    const chosen=$$('[data-review]:checked').map(el=>preview[+el.dataset.review]);
    need(chosen.length,'请先选择要处理的项目');
    const remove=new Set(chosen.filter(x=>x.type==='copy').map(x=>x.id));
    const rename=new Map(chosen.filter(x=>x.type==='group').map(x=>[x.name,x.to]));
-   if(!confirm('将 '+remove.size+' 条副本移入回收站，调整 '+rename.size+' 个分组。确认继续？'))return;
+   if(!confirm('将 '+remove.size+' 条副本移入回收站，调整 '+rename.size+' 个分类。确认继续？'))return;
    const at=now();
    const rows=db.rows.map(r=>r.trash?r:remove.has(r.uid)?{...r,trash:at,changed:at}:rename.has(r.group)?{...r,group:rename.get(r.group),changed:at}:r);
    await commit({...db,rows},'整理完成',()=>{mode='all';selected='';q=''});

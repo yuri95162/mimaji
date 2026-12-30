@@ -116,6 +116,10 @@ function tile(r) {
       '" font-weight="700">' +
       esc(meta[3]) +
       '</text></svg>';
+  if (Object.hasOwn(bankIcons,k)) {
+    bg='white';
+    js='<img alt="" width="100%" height="100%" src="data:image/png;base64,'+bankIcons[k]+'">';
+  }
   if (!meta && r.kind === '生成的密码') {
     bg = '#8152ec';
     js = I('Dices', 24);

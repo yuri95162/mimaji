@@ -39,8 +39,8 @@ function menu() {
   for(const r of db.rows)if(!r.trash&&r.group)counts.set(r.group,(counts.get(r.group)||0)+1);
   const groups = [...counts.keys()];
   return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, m==='mail'?'':subset(m).length)).join('')}</div>
- ${groups.length ? '<h4>我的分组</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], counts.get(g))).join('') : ''}
- <h4>工具</h4>${action('groupsEdit','管理分组','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
+ ${groups.length ? '<h4>我的分类</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], counts.get(g))).join('') : ''}
+ <h4>工具</h4>${action('groupsEdit','管理分类','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
 }
 function sidebar() {
   return `<div class="brand">${mark}<strong>密码集</strong></div><div class="sidenav">${menu()}</div><div class="sidefoot">${action('settings', '设置', 'nav', 'Settings') + btn('lock', demo ? 'LogOut' : 'LockKeyhole', demo ? '退出演示' : '立即锁定', 'ib glass')}</div>`;
@@ -215,10 +215,11 @@ function detail() {
     return;
   }
   let alerts = issues(d, db.rows);
+  const form=categoryForm(d.group);
   let creds =
-    field(d, 'user', '账号') +
-    field(d, 'pass', '密码', true) +
-    field(d, 'link', d.linkTitle || '网站', false, d.link);
+    field(d, 'user', form[2]) +
+    field(d, 'pass', form[3], true) +
+    field(d, 'link', d.linkTitle || form[4], false, d.link);
   let extras = d.fields.map((x, i) => field(d, 'fields' + i, x.name, x.secret)).join('');
   let extraNote = field(d, 'note', '备注', d.kind === '安全笔记');
   let refs = d.refs.map((x, i) => field(d, 'refs' + i, x.name, x.secret !== false)).join('');
@@ -317,7 +318,7 @@ function settings() {
       (demo
         ? info('演示库使用虚构数据，修改仅本次有效。')
         : option('change', '更换主密码', 'KeyRound') + option('mailGrant','邮件访问保护','LockKeyhole') + option('logout', '断开此设备', 'LogOut')) +
-        option('organizeHistory','重复记录与分组整理','Layers')+option('groupsEdit','管理分组','Folder') +
+        option('organizeHistory','重复记录与分类整理','Layers')+option('groupsEdit','管理分类','Folder') +
         option('showEventLog', '查看操作及登录日志', 'List') +
         (legacyCount
           ? option('clearLegacyInfo', '清除旧版原始说明与关联信息', 'Trash2', '', 'danger')
@@ -333,7 +334,7 @@ function backups() {
     '导入与备份',
     info('支持原版「钥集」加密网页和密码集加密备份。请先在原浏览器中保存最新的加密网页。') +
       option('import', '导入加密文件', 'FileUp') +
-      option('csv', '导入 CSV 表格', 'FileText') + option('organizeHistory','重复记录与分组整理','Layers') +
+      option('csv', '导入 CSV 表格', 'FileText') + option('organizeHistory','重复记录与分类整理','Layers') +
       option('export', '下载加密备份', 'FileDown') +
       (demo?'':option('dailyReport','自动备份与记录','Archive')+option('nutstore','坚果云备份','Cloud')) +
       info(

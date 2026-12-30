@@ -35,7 +35,8 @@ function renderRoll() {
     I(g.saved ? 'Check' : 'Archive', 17) + '<span>' + (g.saved ? '已保存' : '保存记录') + '</span>';
   $('#genName').disabled = !!g.saved;
   $('#genName').oninput = () => (g.name = val('genName'));
-  $('#len').oninput = $('#symbols').onchange = roll;
+  $('#len').oninput = () => { $('#length').textContent = val('len') + ' 位'; };
+  $('#len').onchange = $('#symbols').onchange = roll;
 }
 function roll() {
   const previous = genState;

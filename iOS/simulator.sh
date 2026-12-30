@@ -58,7 +58,7 @@ s=Path("Native.swift").read_text()
 s=s.replace("try await v.load(silent:true)","return")
 s=s.replace('var tab=0','var tab=Int(ProcessInfo.processInfo.environment["SHOT"] ?? "0") ?? 0')
 s=s.replace('var path=[String]()','var path=ProcessInfo.processInfo.environment["SHOT"]=="detail" ? ["0"]:[]')
-s=s.replace('var draft:Draft?', 'var draft:Draft? = ProcessInfo.processInfo.environment["SHOT"]=="edit" ? Draft(row:["uid":"0","platform":"Apple","pass":"sample","user":"hello@example.com"],tag:"demo"):nil')
+s=s.replace('var draft:Draft?', 'var draft:Draft? = ProcessInfo.processInfo.environment["SHOT"]=="edit" ? Draft(row:["uid":"0","platform":"工行","group":"银行账户","pass":"sample","user":"hello@example.com"],tag:"demo"):nil')
 # Mark a visible SwiftUI page, not just the arrival of sample data.
 s=s.replace('struct NativeLibrary:View {', """
 extension View{

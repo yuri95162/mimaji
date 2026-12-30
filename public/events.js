@@ -65,18 +65,68 @@ function editorValue(id, trim=false){
   if (source.initial.get(id) === value) return source.d[id === 'rawNote' ? 'legacyRaw' : id] ?? '';
   return trim ? value.trim() : value;
 }
+const categoryForms = {"登录账号": ["账号", "平台", "账号", "密码", "网址"], "银行账户": ["银行账户", "银行名称", "网银用户名", "网银登录密码", "网银网址", "持卡人", "银行卡号 / 账号", "开户行", "预留手机号"], "API": ["API", "服务名称", "项目 / 应用", "登录密码", "接口地址", "Key ID", "API Key", "Secret", "权限范围"], "邮箱": ["邮箱", "邮箱服务商", "邮箱地址", "邮箱密码", "登录网址", "应用专用密码", "恢复邮箱", "IMAP 服务器", "SMTP 服务器"], "证件": ["证件", "证件类型", "持有人", "查询密码", "查询网址", "证件号码", "签发机关", "签发日期", "有效期至"], "无线网络": ["无线网络", "网络名称 / SSID", "管理账号", "Wi-Fi 密码", "管理地址", "加密方式", "安装位置"]};
+function categoryForm(group){
+  return Object.hasOwn(categoryForms,group) ? categoryForms[group] : categoryForms['登录账号'];
+}
+function refreshCategory(){
+  const form=categoryForm(val('groupChoice').slice(6));
+  ['platform','user','pass','link'].forEach((key,i)=>{
+    const field=$('#'+key);
+    field.closest('label').querySelector('span').textContent=form[i+1];
+    field.placeholder=key==='link'?'https://':'未填写';
+  });
+  const target=$('#categoryFields');
+  for(const key of ['pass','link']){
+    const optional=form[0]==='证件'||(form[0]==='API'&&key==='pass');
+    const label=$('#'+key).closest('label');
+    if(optional)$('#editorMore summary').after(label);
+    else target.before(label);
+  }
+  target.replaceChildren();
+  for(const node of $$('#customs .custom')){
+    if(node.dataset.template===node.querySelector('input').value && !node.querySelector('textarea').value)node.remove();
+    else node.style.display='';
+  }
+  for(const name of form.slice(5)){
+    let node=$$('#customs .custom').find(n=>n.querySelector('input').value===name);
+    if(!node){
+      $('#customs').insertAdjacentHTML('beforeend',custom({name,value:'',secret:true}));
+      node=$('#customs').lastElementChild;
+      node.dataset.template=name;
+    }
+    node.style.display='none';
+    const area=node.querySelector('textarea');
+    const label=document.createElement('label');
+    label.className='input';
+    label.innerHTML='<span>'+esc(name)+'</span><textarea rows="1" autocomplete="off" spellcheck="false" autocapitalize="off"></textarea>';
+    const control=label.querySelector('textarea');
+    control.value=area.value;
+    control.oninput=()=>{
+      area.value=control.value;
+      node.querySelector('[type=checkbox]').checked=true;
+      area.classList.add('obscured');
+    };
+    target.append(label);
+  }
+}
 function edit(d = empty(), isNew = false) {
   if (mobile.matches && isNew && tabCode(mode) === 'home' && kindFilter && !d.platform)
     d.kind = kindFilter;
   if (isNew && mode.startsWith('g:')) d.group = mode.slice(2);
   const groupChoices = [
-    ['', '不分组'],
-    ...Array.from(new Set([...groupNames(),d.group].filter(Boolean))).map((v) => ['group:' + v, v]),
-    ['__new_group__', '＋ 新建分组…'],
+    ['', '未分类'],
+    ...Array.from(new Set([...Object.keys(categoryForms),...groupNames(),d.group].filter(Boolean))).map((v) => ['group:' + v, v]),
+    ['__new_group__', '＋ 新建分类…'],
   ];
   modal(
-    isNew ? '新增密码' : '编辑密码',
+    isNew ? '新增记录' : '编辑记录',
     brandEditor(d) +
+      select('groupChoice', '分类', groupChoices, d.group ? 'group:' + d.group : '') +
+      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
+      input('newGroup', '新分类名称', '', '例如 家庭、工作') +
+      '</div>' +
+
       input('platform', '平台', d.platform, '例如 Apple、家庭 NAS') +
       input('user', '账号', d.user, '邮箱、手机号或用户名') +
       (/[\r\n]/.test(d.pass)
@@ -91,10 +141,7 @@ function edit(d = empty(), isNew = false) {
         btn('make', 'WandSparkles', '生成新密码'),
       )) +
       input('link', '网址', d.link, 'https://') +
-      select('groupChoice', '分组', groupChoices, d.group ? 'group:' + d.group : '') +
-      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
-      input('newGroup', '新分组名称', '', '例如 家庭、工作') +
-      '</div>' +
+      '<div id="categoryFields"></div>' +
       '<details id="editorMore"><summary>更多信息</summary>' +
       input('mailBoxInput', '取码邮箱', mailBox(d), '可选，接收邮件验证码', 'email') +
       input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
@@ -139,7 +186,7 @@ function edit(d = empty(), isNew = false) {
             ? groupChoice.slice(6)
             : '';
       if(r.group!==base.group)checkGroupName(r.group);
-      if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
+      if (groupChoice === '__new_group__') need(r.group, '请输入新分类名称');
       r.icon = editorIcon();
       r.note = editorValue('note');
       r.pass = editorValue('pass');
@@ -218,6 +265,7 @@ function edit(d = empty(), isNew = false) {
   $$('#linkedRows .custom').forEach((n,i)=>bindField(n,d.refs[i]));
   sheet.querySelectorAll('[data-a=see]').forEach(el=>el.remove());
   sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
+  refreshCategory();
   maskEditor();
   chooseBrand();
   $('#link').addEventListener('input',()=>$('#link').dataset.edited='1');
@@ -228,6 +276,7 @@ function edit(d = empty(), isNew = false) {
   sheet.querySelector('.formbody').oninput = () => (dirty = true);
   sheet.querySelector('.formbody').onchange = (e) => {
     if (e.target.id === 'groupChoice') {
+      refreshCategory();maskEditor();
       const creating = e.target.value === '__new_group__';
       $('#newGroupWrap').hidden = !creating;
       dirty = true;
@@ -354,7 +403,7 @@ async function run(a, v, b) {
       return modal(
         '清除原始说明与关联信息',
         info(`将从 ${count} 条记录中删除旧版原始说明和关联信息。`) +
-          info('账号、密码、备注、自定义字段、分组和密码历史都会保留。此操作无法撤销，请先确认。'),
+          info('账号、密码、备注、自定义字段、分类和密码历史都会保留。此操作无法撤销，请先确认。'),
         action('close', '取消', 'secondary') +
           action('confirmClearLegacyInfo', '确认清除', 'primary red', 'Trash2'),
       );
@@ -531,15 +580,15 @@ async function run(a, v, b) {
     case 'organizeHistory':return reviewHistory();
     case 'groupsEdit':{
       const groups=groupNames();
-      need(groups.length,'暂无分组，可在编辑记录时新建');
-      return modal('管理分组',select('groupSource','原分组',groups.map(g=>[g,g]),groups[0])+
-        input('groupDest','目标分组','','新名称或已有分组名称')+info('输入已有分组将合并。留空只移出分组，不删除记录。'),
+      need(groups.length,'暂无分类，可在编辑记录时新建');
+      return modal('管理分类',select('groupSource','原分类',groups.map(g=>[g,g]),groups[0])+
+        input('groupDest','目标分类','','新名称或已有分类名称')+info('输入已有分类将合并。留空只移出分类，不删除记录。'),
         action('ok','确认修改'),async()=>{
           const from=val('groupSource'),to=val('groupDest').trim();checkGroupName(to);
           const count=db.rows.filter(r=>!r.trash&&r.group===from).length;
-          need(from!==to,'分组名称未变化');
-          if(!confirm('将 '+count+' 条有效记录'+(to?'移到「'+to+'」':'移出分组')+'？'))return;
-          await commit({...db,rows:db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r)},'分组已更新',()=>{if(mode==='g:'+from)mode=to?'g:'+to:'all'});
+          need(from!==to,'分类名称未变化');
+          if(!confirm('将 '+count+' 条有效记录'+(to?'移到「'+to+'」':'移出分类')+'？'))return;
+          await commit({...db,rows:db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r)},'分类已更新',()=>{if(mode==='g:'+from)mode=to?'g:'+to:'all'});
         });
     }
     case 'batch':
@@ -621,7 +670,7 @@ async function run(a, v, b) {
           ['new', '最近更新'],
           ['recent', '最近复制（本次解锁）'],
           ['az', '按名称'],
-          ['group', '按分组'],
+          ['group', '按分类'],
         ]
           .map(([id, t]) => option('order', t, id === ordering ? 'Check' : 'ArrowDownUp', id))
           .join(''),

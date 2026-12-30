@@ -172,3 +172,27 @@ for (const root of ['public','Android/assets']) {
   }
   console.log('PASS collapsed editor draft preserves imported metadata',root)
 }
+
+{
+  const read = file => readFileSync(file,'utf8')
+  const events=read('public/events.js')
+  const [forms,resolve]=vm.runInNewContext(events.slice(events.indexOf('const categoryForms'),events.indexOf('function refreshCategory'))+';[categoryForms,categoryForm]')
+  const ios=read('iOS/Native.swift'), android=read('Android/native/src/main/java/Main.kt')
+  for(const [category,labels] of Object.entries(forms)){
+    const args=labels.map(x=>JSON.stringify(x)).join(', ')
+    assert.ok(ios.includes('"'+category+'":['+args+']'),category)
+    assert.ok(android.includes('"'+category+'" to listOf('+args+')'),category)
+  }
+  assert.equal(resolve('家庭'),forms['登录账号'])
+  assert.equal(resolve('__proto__'),forms['登录账号'])
+  const [icons,identify]=vm.runInNewContext(read('public/catalog.js')+'\n'+read('public/identity.js')+';[bankIcons,identify]',{label:r=>r.platform,URL})
+  const marks=JSON.parse(read('Android/native/src/main/assets/marks.json'))
+  assert.ok(Object.keys(icons).length>=21)
+  for(const [id,base64] of Object.entries(icons)){
+    assert.equal(marks[id][1],base64)
+    assert.equal(identify({platform:marks[id][0].split('|')[1]}),id)
+  }
+  for(const [platform,id] of Object.entries({'工行':'icbc','建行':'ccb','农行':'abcchina','邮储':'psbc','交行':'bocom'}))
+    assert.equal(identify({platform}),id)
+  console.log('PASS category labels and bank icons across platforms')
+}

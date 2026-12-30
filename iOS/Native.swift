@@ -312,7 +312,7 @@ struct NativeLibrary:View {
    }
    eye
    if tab==0 && filter != "回收站"{
-    Button{guard !v.busy else{return};draft=Draft(row:fresh(),tag:tag)}label:{Image(systemName:"plus").font(.system(size:19,weight:.semibold)).foregroundColor(.white).frame(width:42,height:42).background(royal,in:Circle())}.buttonStyle(.plain).allowsHitTesting(!v.busy).disabled(!v.online).accessibilityLabel("新建密码")
+    Button{guard !v.busy else{return};var record=fresh();if groups.contains(filter){record["group"]=filter};draft=Draft(row:record,tag:tag)}label:{Image(systemName:"plus").font(.system(size:19,weight:.semibold)).foregroundColor(.white).frame(width:42,height:42).background(royal,in:Circle())}.buttonStyle(.plain).allowsHitTesting(!v.busy).disabled(!v.online).accessibilityLabel("新建记录")
    }
   }.foregroundStyle(.primary)
  }
@@ -504,7 +504,7 @@ struct NativeLibrary:View {
     Button{copy(generated)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
    }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
    VStack(spacing:10){
-    LengthControl(count:$count).onChange(of:count){_ in roll()}
+    LengthControl(count:Binding(get:{count},set:{value in if count != value{count=value;generated=randomPass(value,symbols)}}))
     Divider()
     Toggle("包含特殊符号",isOn:$symbols).onChange(of:symbols){_ in roll()}
    }.padding(18).panel()
@@ -829,6 +829,12 @@ struct RelatedEditor:View {
  @Binding var d:Draft
  func list(_ k:String)->[Row]{d.row[k] as? [Row] ?? []}
  func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)}
+ func managed(_ key:String,_ index:Int)->Bool{
+  guard key=="fields" else{return false}
+  let fields=list(key),name=fields[index].str("name")
+  if name=="取码邮箱"{return true}
+  return forms[d.row.str("group")]?.dropFirst(5).contains(name)==true && fields.firstIndex{$0.str("name")==name}==index
+ }
  func binding(_ k:String,_ i:Int,_ field:String)->Binding<String>{
   Binding(get:{let a=list(k);return a.indices.contains(i) ? a[i].str(field):""},set:{newValue in
    var a=list(k);guard a.indices.contains(i) else{return}
@@ -843,7 +849,7 @@ struct RelatedEditor:View {
   ForEach(["fields","refs"],id:\.self){k in
    Section(k=="fields" ? "自定义字段":"关联信息"){
     ForEach(list(k).indices,id:\.self){i in
-     if k != "fields" || (list(k)[i].str("name") != "取码邮箱" && !(forms[d.row.str("group")]?.dropFirst(5).contains(list(k)[i].str("name")) ?? false)){
+     if !managed(k,i){
       VStack(alignment:.leading){
        HStack{
         TextField("字段名称",text:binding(k,i,"name"))
@@ -877,15 +883,20 @@ private struct CategoryFields:View{
  @Binding var d:Draft
  @State private var creating=false
  @State private var custom=""
+ var mainKeys:[String]{
+  if category=="证件"{return ["platform","user"]}
+  if category=="API"{return ["platform","user","link"]}
+  return ["platform","user","pass","link"]
+ }
  var basic:some View{
-    Section("基本信息"){ForEach(["platform","user","pass","link"],id:\.self){k in
+    Section("基本信息"){ForEach(mainKeys,id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(captionFor(k,d.row)).font(.caption).foregroundStyle(.secondary)
       if k != "platform" && k != "group" && !v.shown{SecureField("未填写",text:text).id(k)}
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
-    Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
+    if mainKeys.contains("pass"){Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}}
     }
  }
  var category:String{d.row.str("group")}
@@ -953,10 +964,11 @@ struct Editor:View{
       if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
       else{SecureField("邮箱地址",text:binding)}
      }
-    ForEach(["totp","note","tags","expires","name"],id:\.self){k in
+    let optionalKeys=d.row.str("group")=="证件" ? ["pass","link"] : (d.row.str("group")=="API" ? ["pass"]:[])
+    ForEach(optionalKeys+["totp","note","tags","expires","name"],id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
-      Text(names[k] ?? k).font(.caption).foregroundColor(muted)
+      Text(captionFor(k,d.row)).font(.caption).foregroundColor(muted)
       if k != "group" && !v.shown{SecureField("未填写",text:text)}
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
