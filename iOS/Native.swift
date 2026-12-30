@@ -1024,7 +1024,7 @@ private struct CategoryFields:View{
      Image(systemName:"chevron.down").font(.subheadline.bold()).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 180:0))
     }.contentShape(Rectangle()).padding(.vertical,4)
    }.buttonStyle(.plain)
-   if expanded{options}
+   Group{if expanded{options}}
    .alert("自定义分类",isPresented:$creating){
     TextField("分类名称",text:$custom)
     Button("取消",role:.cancel){}

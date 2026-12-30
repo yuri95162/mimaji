@@ -95,7 +95,10 @@ function setupCategoryPanel(){
     summary.innerHTML=badge(index-1)+'<span><small>分类</small>'+esc(index?select.options[index].text:'选择分类')+'</span>'+I('ChevronDown',17);
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)));
   };
-  grid.append(...buttons.slice(1),buttons[0]);
+  grid.append(...buttons.slice(1,-1));
+  const actions=document.createElement("aside");
+  actions.append(buttons.at(-1),buttons[0]);
+  grid.append(actions);
   panel.append(summary,grid);
   const label=select.closest('label');
   label.style.display='none';

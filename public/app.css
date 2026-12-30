@@ -2277,3 +2277,7 @@ dialog header.editTop{display:flex;align-items:center;justify-content:space-betw
 .categoryPanel button:active {background:#1976ff24}
 .genoptions #len {height:44px;touch-action:none}
 .genresult #generated {min-height:calc(4.29em + 40px);font-size:clamp(15px,4vw,19px)}
+.categoryPanel button {justify-content:flex-start}
+.categoryPanel aside {grid-column:1 / -1;display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:4px;padding-top:5px}
+.categoryPanel aside button {background:transparent;min-height:42px;color:var(--blue)}
+.categoryPanel aside i {display:none}
