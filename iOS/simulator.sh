@@ -101,7 +101,6 @@ extension Vault {
  }
 }
 SWIFT
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios16.0-simulator" SimulatorVault.swift OTP.swift Preview.swift Audit.swift -o "$app/Mimaji"
 # Give the ad-hoc simulator build its own Keychain access group.
 cat > "$RUNNER_TEMP/audit.plist" <<'PLIST'
 <plist version="1.0"><dict>
@@ -109,11 +108,12 @@ cat > "$RUNNER_TEMP/audit.plist" <<'PLIST'
 <key>keychain-access-groups</key><array><string>SIMULATOR1.cn.mimaji.audit</string></array>
 </dict></plist>
 PLIST
-codesign --force --sign - --entitlements "$RUNNER_TEMP/audit.plist" "$app"
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios16.0-simulator" SimulatorVault.swift OTP.swift Preview.swift Audit.swift -o "$app/Mimaji" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$RUNNER_TEMP/audit.plist"
+codesign --force --sign - "$app"
 xcrun simctl bootstatus "$target" -b
 xcrun simctl install "$target" "$app"
 export SIMCTL_CHILD_SHOT=0
-xcrun simctl launch --stderr="$RUNNER_TEMP/audit.log" "$target" cn.mimaji.audit -AppleLanguages "(zh-Hans)"
+xcrun simctl launch "$target" cn.mimaji.audit -AppleLanguages "(zh-Hans)"
 data=$(xcrun simctl get_app_container "$target" cn.mimaji.audit data)
 for n in {1..50}; do
  if plutil -p "$data/Library/Preferences/cn.mimaji.audit.plist" 2>/dev/null | grep -q SIM_OK; then
@@ -146,7 +146,7 @@ for n in {1..50}; do
  sleep 1
 done
 plutil -p "$data/Library/Preferences/cn.mimaji.audit.plist" || true
-tail -20 "$RUNNER_TEMP/audit.log" || true
+xcrun simctl spawn "$target" log show --last 2m --predicate 'process == "Mimaji"' | tail -15 || true
 xcrun simctl io "$target" screenshot "$RUNNER_TEMP/screen.png"
 exit 1
 
