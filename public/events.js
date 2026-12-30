@@ -78,7 +78,6 @@ function edit(d = empty(), isNew = false) {
     isNew ? '新增密码' : '编辑密码',
     brandEditor(d) +
       input('platform', '平台', d.platform, '例如 Apple、家庭 NAS') +
-      input('name','名称',d.name,'别名或编号') +
       input('user', '账号', d.user, '邮箱、手机号或用户名') +
       (/[\r\n]/.test(d.pass)
         ? '<label class="input"><span>多行密码</span><textarea id="pass" autocomplete="off" autocapitalize="off" autocorrect="off" rows="3" spellcheck="false"></textarea>'+
@@ -91,50 +90,32 @@ function edit(d = empty(), isNew = false) {
         'password',
         btn('make', 'WandSparkles', '生成新密码'),
       )) +
-      input('link', '网站', d.link, 'https://') +
-      '<div class="grid">' +
+      input('link', '网址', d.link, 'https://') +
       select('groupChoice', '分组', groupChoices, d.group ? 'group:' + d.group : '') +
+      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
+      input('newGroup', '新分组名称', '', '例如 家庭、工作') +
+      '</div>' +
+      '<details id="editorMore"><summary>更多信息</summary>' +
+      input('mailBoxInput', '取码邮箱', mailBox(d), '可选，接收邮件验证码', 'email') +
+      input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
+      `<label class="input"><span>备注</span><textarea id="note" rows="3" placeholder="添加备注">${esc(d.note)}</textarea></label>` +
+      input('name', '别名或编号', d.name) +
       select(
         'kind',
         '资料类型',
         types.map((t) => [t, t]),
         d.kind,
       ) +
-      '</div>' +
-      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
-      input('newGroup', '新分组名称', '', '例如 家庭、工作') +
-      '</div>' +
-      input('mailBoxInput', '取码邮箱', mailBox(d), '可选，接收邮件验证码', 'email') +
-      input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
-      `<label class="input"><span>备注</span><textarea id="note" rows="3" placeholder="添加备注">${esc(d.note)}</textarea></label>` +
-      '<details ' +
-      (d.fields.length || d.name || d.tags || d.expires || d.state ? 'open' : '') +
-      '><summary>更多信息与自定义字段</summary>' +
       input('tags', '标签', d.tags, '多个标签以逗号分隔') +
-      '<div class="grid">' +
       input('expires', '到期日期', d.expires, '', 'date') +
-      select(
-        'state',
-        '状态',
-        [
-          ['', '未标记'],
-          ['active', '可用'],
-          ['used', '已用'],
-          ['off', '停用'],
-          ...(!['','active','used','off'].includes(d.state) ? [[d.state,d.state]] : []),
-        ],
-        d.state,
-      ) +
-      '</div>' +
       '<div id="customs">' +
       d.fields.filter(f=>f.name !== '取码邮箱').map(custom).join('') +
       '</div>' +
       action('addField', '自定义字段', 'quiet', 'Plus') +
-      '</details>' +
-      '<details '+(d.refs.length||d.legacyRaw?'open':'')+'><summary>关联信息与原始说明</summary>'+
       '<div id="linkedRows">'+d.refs.map(custom).join('')+'</div>'+action('addRef','添加关联信息','quiet','Plus')+
-      '<label class="input"><span>原始说明</span><textarea id="rawNote" rows="3">'+esc(d.legacyRaw)+'</textarea></label></details>'+
-      (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除此条原始说明与关联信息</label>' : ''),
+      (d.legacyRaw ? '<label class="input"><span>原始说明</span><textarea id="rawNote" rows="3"></textarea></label>' : '')+
+      (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除'+[d.legacyRaw && '原始说明',d.refs.length && '关联信息'].filter(Boolean).join('和')+'</label>'  : '')+
+      '</details>',
     action('close', '取消', 'secondary') + action('ok', '保存'),
     async () => {
       const base = savedRecord(d,isNew);
@@ -148,7 +129,6 @@ function edit(d = empty(), isNew = false) {
         'name',
         'tags',
         'expires',
-        'state',
       ])
         r[k] = editorValue(k,true);
       const groupChoice = val('groupChoice');
@@ -164,7 +144,7 @@ function edit(d = empty(), isNew = false) {
       r.note = editorValue('note');
       r.pass = editorValue('pass');
       r.refs=linkedValues(false);
-      r.legacyRaw=editorValue('rawNote');
+      if($('#rawNote'))r.legacyRaw=editorValue('rawNote');
       r.linkCleared=!r.link && !!(base.link||base.linkCleared||editorSource.d.linkCleared||$('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
       need(r.platform||r.name, '请填写平台或名称');
@@ -227,7 +207,7 @@ function edit(d = empty(), isNew = false) {
   }
   if ($('#pass').tagName === 'TEXTAREA') $('#pass').value = d.pass;
   $('#note').value = d.note;
-  $('#rawNote').value = d.legacyRaw || '';
+  if($('#rawNote'))$('#rawNote').value = d.legacyRaw || '';
   const initial=new Map();
   for(const field of sheet.querySelectorAll('input,select,textarea')){
     if(field.id)initial.set(field.id,field.value);

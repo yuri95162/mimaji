@@ -654,7 +654,10 @@ open class Main:ComponentActivity(){
     for(k in listOf("fields","refs")){
      val a=edit.optJSONArray(k)?:continue
      val kept=JSONArray()
-     for(i in 0 until a.length())if(a.getJSONObject(i).text("value").isNotEmpty())kept.put(a.get(i))
+     for(i in 0 until a.length()){
+      val field=a.getJSONObject(i)
+      if(field.text("value").isNotEmpty() || field.text("name").isNotEmpty() || field.keys().asSequence().any{it !in setOf("name","value","secret")}) kept.put(field)
+     }
      result.put(k,kept)
     }
     save(result,editTag)
@@ -1360,6 +1363,10 @@ open class Main:ComponentActivity(){
     }
    }
    if(r.text("totp")!=""||mailbox(r).isNotBlank())Panel{Otp(r,tick)}
+   if(r.text("state").isNotBlank())Panel{
+    val state=r.text("state")
+    Value("状态",when(state){"active"->"可用";"used"->"已用";"off"->"停用";else->state},true)
+   }
    if(r.text("legacyRaw").isNotBlank())Panel{Value("原始说明",r.text("legacyRaw"),true)}
    for(k in listOf("fields","refs","history")){
     val a=r.optJSONArray(k)?:continue
@@ -1386,8 +1393,16 @@ open class Main:ComponentActivity(){
   }
   Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=15.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Mark(item,62)}
-   for(list in listOf(fields.entries.take(4),fields.entries.drop(4))){
-    Text(if(list.first().key=="platform")"登录信息" else "分类与补充",Modifier.padding(start=6.dp),color=subdued,fontSize=14.sp)
+   var more by remember(r.text("uid")){mutableStateOf(false)}
+   val hasOriginal=remember(r.text("uid")){r.text("legacyRaw").isNotEmpty()}
+   for(extra in listOf(false,true)){
+    if(extra){
+     TextButton(onClick={more=!more},modifier=Modifier.fillMaxWidth()){
+      Text("更多信息",Modifier.weight(1f));Text(if(more)"收起" else "展开")
+     }
+     if(!more)continue
+    }
+    val list=fields.entries.filter{(it.key in listOf("platform","user","pass","link","group")) != extra}
     Panel{
      for((k,t) in list){
       if(k!=list.first().key)DividerLine(16)
@@ -1397,6 +1412,7 @@ open class Main:ComponentActivity(){
      }
     }
    }
+   if(more){
    Panel{Input("取码邮箱",mailbox(item),!revealed){value->
     if(!busy){
      val a=item.optJSONArray("fields")?:JSONArray()
@@ -1407,8 +1423,7 @@ open class Main:ComponentActivity(){
     }
    }}
    Input("到期日期",item.text("expires"),!revealed){change("expires",it)}
-   Input("状态",item.text("state"),!revealed){change("state",it)}
-   Input("原始说明",item.text("legacyRaw"),!revealed){change("legacyRaw",it)}
+   if(hasOriginal)Input("原始说明",item.text("legacyRaw"),!revealed){change("legacyRaw",it)}
    for(k in listOf("fields","refs")){
     val a=item.optJSONArray(k)?:JSONArray()
     Text(if(k=="fields")"自定义字段" else "关联信息",color=subdued)
@@ -1426,6 +1441,7 @@ open class Main:ComponentActivity(){
      }}
     }
     TextButton(onClick={change(k,JSONArray(a.toString()).put(JSONObject().put("secret",true)))}){Text("添加字段")}
+   }
    }
   }
  }

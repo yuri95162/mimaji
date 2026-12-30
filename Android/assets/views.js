@@ -183,13 +183,13 @@ function detail() {
   let extras = d.fields.map((x, i) => field(d, 'fields' + i, x.name, x.secret)).join('');
   let extraNote = field(d, 'note', '备注', d.kind === '安全笔记');
   let refs = d.refs.map((x, i) => field(d, 'refs' + i, x.name, x.secret !== false)).join('');
-  if (d.legacyRaw) refs = field(d, 'legacyRaw', '原始信息', true) + refs;
+  if (d.legacyRaw) refs = field(d, 'legacyRaw', '原始说明', true) + refs;
   let tags = isHidden()?[]:[
     d.group,
     ...d.tags.split(/[,，]/),
     d.kind !== types[0] ? d.kind : '',
     d.expires ? '到期 ' + d.expires : '',
-    { active: '可用', used: '已用', off: '停用' }[d.state],
+    ({ active: '可用', used: '已用', off: '停用' }[d.state] || d.state),
   ].filter(Boolean);
   scroll.innerHTML = `<div class="detailwrap">
  <div class="hero">${tile(d)}<h2>${esc(recordTitle(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
@@ -197,7 +197,7 @@ function detail() {
  ${d.totp ? `<div class="card"><div class="field otp"><div class="grow"><small>动态验证码</small><b ${isHidden() ? '' : 'data-code="' + d.uid + '"'}>${isHidden() ? '••• •••' : '—'}</b></div><i class="ring"></i>${btn('code', 'Copy', '复制验证码')}</div></div>` : ''}
  ${extras ? '<div class="card">' + extras + '</div>' : ''}
  ${extraNote ? '<div class="card note">' + extraNote + '</div>' : ''}
- ${refs ? '<details class="card"><summary>原始说明与关联信息</summary>' + refs + '</details>' : ''}
+ ${refs ? '<details class="card"><summary>' + (d.legacyRaw ? (d.refs.length ? '原始说明与关联信息' : '原始说明') : '关联信息') + '</summary>' + refs + '</details>' : ''}
  ${d.history.length ? '<details class="card"><summary>密码历史 · ' + d.history.length + '</summary>' + d.history.map((x, i) => field(d, 'history' + i, x.name || '旧密码', true)).join('') + '</details>' : ''}
  <div class="timestamp">${I('Clock', 13)}${d.changed ? '更新于 ' + date(d.changed) : '暂无更新日期'}</div></div>`;
   tick();

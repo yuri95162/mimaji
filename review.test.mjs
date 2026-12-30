@@ -148,3 +148,27 @@ for (const root of ['public','Android/assets']) {
   assert.equal((await api.upload(box,'old',1)).status,200)
   console.log('PASS strict vault acknowledgement and readback',root)
 }
+
+// A collapsed editor must not replace imported status or source notes on lock.
+for (const root of ['public','Android/assets']) {
+  const src=readFileSync(root+'/transfer.js','utf8')
+  const hold=src.slice(src.indexOf('function holdEditor('),src.indexOf('async function resumeEditor('))
+  for(const legacyRaw of ['', '旧版说明\r\n第二行']) {
+    const record={state:'custom-status',legacyRaw}
+    let draft
+    vm.runInNewContext(hold+';holdEditor()',{
+      editorSource:{d:record,isNew:false},draftBox:null,etag:'test',key:null,salt:'',
+      $:id=>id==='#rawNote'&&legacyRaw?{}:null,$$:()=>[],val:()=>'',
+      editorIcon:()=>'',linkedValues:()=>[],withMailbox:fields=>fields,
+      editorValue(id){
+        assert.notEqual(id,'state')
+        if(id==='rawNote'){assert.ok(legacyRaw);return legacyRaw}
+        return id==='link'?'https://example.org':''
+      },
+      seal:async obj=>{draft=obj.r}
+    })
+    assert.equal(draft.state,record.state)
+    assert.equal(draft.legacyRaw,legacyRaw)
+  }
+  console.log('PASS collapsed editor draft preserves imported metadata',root)
+}

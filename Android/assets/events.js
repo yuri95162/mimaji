@@ -40,7 +40,7 @@ function edit(d = empty(), isNew = false) {
   modal(
     isNew ? '新增密码' : '编辑密码',
     brandEditor(d) +
-      input('platform', '名称', d.platform, '例如 Apple、家庭 NAS') +
+      input('platform', '平台', d.platform, '例如 Apple、家庭 NAS') +
       input('user', '账号', d.user, '邮箱、手机号或用户名') +
       (/[\r\n]/.test(d.pass)
         ? '<label class="input"><span>多行密码</span><textarea id="pass" autocomplete="off" autocapitalize="off" autocorrect="off" rows="3" spellcheck="false" class="obscured"></textarea>'+
@@ -53,47 +53,29 @@ function edit(d = empty(), isNew = false) {
         'password',
         btn('make', 'WandSparkles', '生成新密码'),
       )) +
-      input('link', '网站', d.link, 'https://') +
-      '<div class="grid">' +
+      input('link', '网址', d.link, 'https://') +
       select('groupChoice', '分组', groupChoices, d.group ? 'group:' + d.group : '') +
+      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
+      input('newGroup', '新分组名称', '', '例如 家庭、工作') +
+      '</div>' +
+      '<details id="editorMore"><summary>更多信息</summary>' +
+      input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
+      `<label class="input"><span>备注</span><textarea id="note" rows="3" placeholder="添加备注">${esc(d.note)}</textarea></label>` +
+      input('name', '别名或编号', d.name) +
       select(
         'kind',
         '资料类型',
         types.map((t) => [t, t]),
         d.kind,
       ) +
-      '</div>' +
-      '<div id="newGroupWrap" class="newGroupWrap" hidden>' +
-      input('newGroup', '新分组名称', '', '例如 家庭、工作') +
-      '</div>' +
-      input('totp', '动态验证码密钥', d.totp, 'Base32 或 otpauth://', 'password') +
-      `<label class="input"><span>备注</span><textarea id="note" rows="3" placeholder="添加备注">${esc(d.note)}</textarea></label>` +
-      '<details ' +
-      (d.fields.length || d.name || d.tags || d.expires || d.state ? 'open' : '') +
-      '><summary>更多信息与自定义字段</summary>' +
-      input('name', '别名或编号', d.name) +
       input('tags', '标签', d.tags, '多个标签以逗号分隔') +
-      '<div class="grid">' +
       input('expires', '到期日期', d.expires, '', 'date') +
-      select(
-        'state',
-        '状态',
-        [
-          ['', '未标记'],
-          ['active', '可用'],
-          ['used', '已用'],
-          ['off', '停用'],
-          ...(!['','active','used','off'].includes(d.state) ? [[d.state,d.state]] : []),
-        ],
-        d.state,
-      ) +
-      '</div>' +
       '<div id="customs">' +
       d.fields.map(custom).join('') +
       '</div>' +
       action('addField', '自定义字段', 'quiet', 'Plus') +
-      '</details>' +
-      (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除此条原始说明与关联信息</label>' : ''),
+      (d.legacyRaw ? '<label class="input"><span>原始说明</span><textarea id="rawNote" class="obscured" rows="3"></textarea>'+btn('see','Eye','显示或隐藏','ib','rawNote')+'</label>' : '') +
+      (d.legacyRaw || d.refs.length ? '<label class="check danger"><input type="checkbox" id="removeLegacy">保存时移除'+[d.legacyRaw && '原始说明',d.refs.length && '关联信息'].filter(Boolean).join('和')+'</label>'  : '') + '</details>',
     action('close', '取消', 'secondary') + action('ok', '保存'),
     async () => {
       const base = savedRecord(d,isNew);
@@ -107,7 +89,6 @@ function edit(d = empty(), isNew = false) {
         'name',
         'tags',
         'expires',
-        'state',
       ])
         r[k] = editorValue(k,true);
       const groupChoice = val('groupChoice');
@@ -120,6 +101,7 @@ function edit(d = empty(), isNew = false) {
       if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
       r.icon = val('brandId');
       r.note = editorValue('note');
+      if($('#rawNote'))r.legacyRaw=editorValue('rawNote');
       r.pass = editorValue('pass');
       r.linkCleared = !r.link && !!(base.link || d.linkCleared || $('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
@@ -135,13 +117,13 @@ function edit(d = empty(), isNew = false) {
         } catch {
           throw Error('动态验证码密钥格式不正确');
         }
-      r.fields = $$('.custom')
-        .map(n=>readField(n))
-        .filter((f) => f.name || f.value);
-      need(
-        r.fields.every((f) => f.name && f.value),
-        '请补全自定义字段或移除空项',
-      );
+      r.fields = $$('.custom').map(n=>{
+        const field=readField(n), previous=originalFields.get(n)?.field;
+        if(previous && previous.name===field.name && previous.value===field.value)return field;
+        if(!field.name && !field.value)return null;
+        need(field.name && field.value,'请补全自定义字段或移除空项');
+        return field;
+      }).filter(Boolean);
       rememberPassword(base,r);
       if (
         r.user &&
@@ -180,6 +162,7 @@ function edit(d = empty(), isNew = false) {
   }
   if ($('#pass').tagName === 'TEXTAREA') $('#pass').value = d.pass;
   $('#note').value = d.note;
+  if($('#rawNote'))$('#rawNote').value=d.legacyRaw;
   const initial=new Map();
   for(const field of sheet.querySelectorAll('input,select,textarea')){
     if(field.id)initial.set(field.id,field.value);

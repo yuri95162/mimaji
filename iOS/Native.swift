@@ -376,6 +376,9 @@ struct NativeLibrary:View {
          Link(destination:url){Image(systemName:"arrow.up.right.square").font(.title3).frame(width:48,height:50)}.accessibilityLabel("打开网站")
          Button{copy(value)}label:{Image(systemName:"doc.on.doc").frame(width:48,height:50)}.foregroundStyle(.secondary).accessibilityLabel("复制网址").padding(.trailing,4)
         }
+       }else if k=="state"{
+        let label=["active":"可用","used":"已用","off":"停用"][r.str(k)] ?? r.str(k)
+        field("状态",label,false)
        }else{field(names[k] ?? k,r.str(k),k=="pass")}
        if k != keys.last{Divider().padding(.leading,16)}
       }
@@ -807,6 +810,7 @@ struct SecurityReview:View{
  }
 }
 struct RelatedEditor:View {
+ let showOriginal:Bool
  @EnvironmentObject var v:Vault
  @Binding var d:Draft
  func list(_ k:String)->[Row]{d.row[k] as? [Row] ?? []}
@@ -818,10 +822,10 @@ struct RelatedEditor:View {
   })
  }
  var body:some View{
-  Section("原始说明"){
+  if showOriginal{Section("原始说明"){
    let b=Binding<String>(get:{d.row.str("legacyRaw")},set:{d.row["legacyRaw"]=$0;v.checkpoint(d.row,tag:d.tag)})
    if v.shown{TextField("未填写",text:b,axis:.vertical)}else{SecureField("未填写",text:b)}
-  }
+  }}
   ForEach(["fields","refs"],id:\.self){k in
    Section(k=="fields" ? "自定义字段":"关联信息"){
     ForEach(list(k).indices,id:\.self){i in
@@ -846,27 +850,32 @@ struct Editor:View{
  @Environment(\.dismiss) var close
  @State private var discard=false
  @State var d:Draft
+ @State private var more=false
+ @State private var showOriginal=false
  var body:some View{
   NavigationStack{
    Form{
     Section{HStack{Spacer();Mark(row:d.row,size:62);Spacer()}}.listRowBackground(Color.clear)
-    Section("登录信息"){ForEach(["platform","name","user","pass","link"],id:\.self){k in
+    Section("登录信息"){ForEach(["platform","user","pass","link","group"],id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(names[k] ?? k).font(.caption).foregroundStyle(.secondary)
-      if k != "platform" && !v.shown{SecureField("未填写",text:text).id(k)}
+      if k != "platform" && k != "group" && !v.shown{SecureField("未填写",text:text).id(k)}
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
     Button("生成随机密码"){d.row["pass"]=randomPass(20);v.checkpoint(d.row,tag:d.tag)}
+    Menu("选择已有分组"){Button("移出分组"){d.row["group"]="";v.checkpoint(d.row,tag:d.tag)};ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
     }
-    Section("分类与补充"){
+    Section{
+     DisclosureGroup("更多信息",isExpanded:$more){
+
      VStack(alignment:.leading){
       Text("取码邮箱").font(.caption).foregroundColor(muted)
       let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
       if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
       else{SecureField("邮箱地址",text:binding)}
      }
-    ForEach(["group","totp","note","tags","expires","state"],id:\.self){k in
+    ForEach(["totp","note","tags","expires","name"],id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
       Text(names[k] ?? k).font(.caption).foregroundColor(muted)
@@ -874,9 +883,10 @@ struct Editor:View{
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
      }
     }
-    Menu("选择已有分组"){Button("移出分组"){d.row["group"]="";v.checkpoint(d.row,tag:d.tag)};ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty})).sorted(),id:\.self){g in Button(g){d.row["group"]=g;v.checkpoint(d.row,tag:d.tag)}}}
+
     }
-    RelatedEditor(d:$d)
+    }
+    if more{RelatedEditor(showOriginal:showOriginal,d:$d)}
     if !v.message.isEmpty{Text(v.message).foregroundColor(.red)}
     if !v.online{Button("重新连接"){v.perform{try await v.load()}}}
     if v.online,let latest=v.snapshot?.tag,latest != d.tag{
@@ -891,7 +901,7 @@ struct Editor:View{
       }
      }
     }
-   }.disabled(v.busy).scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
+   }.onAppear{if !d.row.str("legacyRaw").isEmpty{showOriginal=true}}.disabled(v.busy).scrollContentBackground(.hidden).background(Sky()).navigationTitle(v.entries.contains{$0.identity==d.row.identity} ? "编辑记录":"新建记录").navigationBarTitleDisplayMode(.inline).toolbar{
     ToolbarItem(placement:.cancellationAction){Button("取消"){if v.pending != nil{discard=true}else{close()}}.disabled(v.busy)}
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
@@ -899,7 +909,9 @@ struct Editor:View{
      if ["全部","收藏","回收站"].contains(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="该名称已用于系统分类，请换个分组名";return}
      row["group"]=group
      for k in ["fields","refs"]{
-      row[k]=(row[k] as? [Row] ?? []).filter{!$0.str("value").isEmpty}
+      row[k]=(row[k] as? [Row] ?? []).filter{field in
+       !field.str("value").isEmpty || !field.str("name").isEmpty || field.keys.contains{!["name","value","secret"].contains($0)}
+      }
      }
      if !row.str("totp").isEmpty && row.str("totp") != (v.entries.first{$0.identity==row.identity}?.str("totp") ?? ""){
       guard let config=CodeView.config(row.str("totp")),config.bytes.count>=5 else{v.message="请输入有效的 Base32 密钥或 otpauth:// 链接";return}

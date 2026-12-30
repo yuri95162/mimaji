@@ -244,7 +244,6 @@ function holdEditor() {
     'name',
     'tags',
     'expires',
-    'state',
     'pass',
     'note',
   ])
@@ -252,6 +251,7 @@ function holdEditor() {
   const choice=val('groupChoice');
   r.group=choice==='__new_group__'?val('newGroup').trim():choice.slice(6);
   r.icon = val('brandId');
+  if($('#rawNote'))r.legacyRaw=editorValue('rawNote');
   r.linkCleared = !r.link && !!(editorSource.d.link || r.linkCleared || $('#link').dataset.edited);
   if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
   r.fields = $$('.custom').map(n=>readField(n,false));
