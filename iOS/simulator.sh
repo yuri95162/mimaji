@@ -18,6 +18,7 @@ end=s.index("\n",start)
 Path("Audit.swift").write_text(s[:start]+'''
    .task{
     let shot=ProcessInfo.processInfo.environment["SHOT"] ?? ""
+    if shot=="0" || shot=="3"{Vault.testDevicePairing(shot)}
     if shot=="gate"{UserDefaults.standard.set(shot,forKey:"ready");return}
     let sealed=try! JSONDecoder().decode(Box.self,from:Data(contentsOf:Bundle.main.url(forResource:"sample",withExtension:"json")!))
     store.snapshot=Snapshot(host:"https://example.invalid",tag:"demo",box:sealed,date:Date())
@@ -77,7 +78,30 @@ s=s.replace('id in detail(id).toolbar','id in detail(id).readyFrame("detail").to
 s=s.replace('d in Editor(d:d)','d in Editor(d:d).readyFrame("edit")')
 Path("Preview.swift").write_text(s)
 PY
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios16.0-simulator" Vault.swift OTP.swift Preview.swift Audit.swift -o "$app/Mimaji"
+# Keep all pairing probes confined to a disposable simulator identity.
+cp Vault.swift SimulatorVault.swift
+cat >> SimulatorVault.swift <<'SWIFT'
+
+extension Vault {
+ static func testDevicePairing(_ shot:String){
+  let client=Vault()
+  client.host="https://pairing.example.invalid"
+  let fixture="m1_"+String(repeating:"a",count:32)
+  if shot=="0" {
+   try! client.remember(fixture)
+   client.lock()
+   precondition(client.pairing()==fixture)
+   client.host="https://pairing.example.invalid:8443"
+   precondition(client.pairing()==nil)
+  }else{
+   precondition(client.pairing()==fixture)
+   SecItemDelete(client.pairingQuery as CFDictionary)
+   precondition(client.pairing()==nil)
+  }
+ }
+}
+SWIFT
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios16.0-simulator" SimulatorVault.swift OTP.swift Preview.swift Audit.swift -o "$app/Mimaji"
 codesign --force --sign - "$app"
 xcrun simctl bootstatus "$target" -b
 xcrun simctl install "$target" "$app"

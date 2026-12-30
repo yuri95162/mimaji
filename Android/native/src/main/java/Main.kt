@@ -248,6 +248,7 @@ open class Main:ComponentActivity(){
    try{
     c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.useCaches=false
     c.setRequestProperty("X-Mimaji","1")
+    if(path=="/api/connect")c.setRequestProperty("X-Mimaji-Pair","mobile-v1")
     if(grant!=null)c.setRequestProperty("X-Mimaji-Mail",grant)
     if(server==host&&sid!=null)c.setRequestProperty("Cookie",sid)
     if(validator.isNotEmpty())c.setRequestProperty("If-None-Match",validator)
@@ -511,8 +512,15 @@ open class Main:ComponentActivity(){
      Text(alias.ifBlank{"我的 NAS"},color=accent,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
      Glyph("ChevronDown",14,accent)
     }
-    if(details)Text(host,color=subdued,fontSize=13.sp)
+    if(details){
+     Text(host,color=subdued,fontSize=13.sp)
+     if(!readOnly&&session!=null)TextButton(enabled=!busy,onClick={runJob{
+      request("/api/logout","")
+      device.clearSession();session=null;readOnly=true;needCode=true;offline=false;pass="";code=""
+     }}){Text("撤销本机网络授权")}
+    }
     if(verify){
+     Text("首次验证后，本机将记住设备授权。",fontSize=13.sp,color=subdued)
      GateField("设备访问码",code,true){code=it}
      GateAction("验证设备","ShieldCheck",!busy&&code.isNotBlank()){val s=code;code="";runJob{sync(s)}}
      if(box!=null)TextButton(onClick={offline=true;code=""},enabled=!busy){Text("使用离线副本")}

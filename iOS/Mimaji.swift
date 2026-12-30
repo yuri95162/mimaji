@@ -98,8 +98,12 @@ struct Gate:View{
      Image(systemName:details ? "chevron.up":"chevron.down").font(.caption2)
     }.font(.subheadline.weight(.medium)).padding(.horizontal,14).padding(.vertical,8).background(Color(uiColor:.secondarySystemGroupedBackground),in:Capsule())
    }
-   if details{Text(v.host).font(.footnote).textSelection(.enabled).foregroundStyle(.secondary)}
+   if details{
+    Text(v.host).font(.footnote).textSelection(.enabled).foregroundStyle(.secondary)
+    if v.online{Button("撤销本机网络授权",role:.destructive){v.perform{try await v.revokePairing()}}.disabled(v.busy)}
+   }
    if v.needsCode{
+    Text("首次验证后，本机将记住设备授权。").font(.caption).foregroundStyle(.secondary)
     SecureField("设备访问码",text:$code).modifier(InputCard())
     Button{let c=code;code="";v.perform{try await v.load(code:c)}}label:{Text("验证设备")}.buttonStyle(Primary()).disabled(code.isEmpty)
    }

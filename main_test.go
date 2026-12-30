@@ -1067,3 +1067,56 @@ func TestIncrementalDeletionHistory(t *testing.T) {
 		t.Fatal("checkpoint", e)
 	}
 }
+
+func TestNativeDevicePairing(t *testing.T) {
+	browser := testSession(t)
+	pair := func(secret string, status int) *http.Cookie {
+		r := httptest.NewRequest("POST", "/api/connect", bytes.NewBufferString(secret))
+		r.Header.Set("X-Mimaji", "1")
+		r.Header.Set("X-Mimaji-Pair", "mobile-v1")
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != status {
+			t.Fatalf("pairing: %d", w.Code)
+		}
+		if status != 204 {
+			return nil
+		}
+		return w.Result().Cookies()[0]
+	}
+	pair("wrong", 401)
+	phone := pair(code, 204)
+	tablet := pair(code, 204)
+	if phone.Value == tablet.Value || browser.MaxAge != 604800 || phone.MaxAge != 0 {
+		t.Fatal("device isolation")
+	}
+	buf, e := os.ReadFile(filepath.Join(dir, pairedFile))
+	if e != nil || bytes.Contains(buf, []byte(phone.Value)) || bytes.Contains(buf, []byte(code)) {
+		t.Fatal("device registry", e)
+	}
+	sessions = map[string]time.Time{}
+	paired = nil
+	initStore()
+	if requestVault(browser, "GET", nil, "").Code != 401 || requestVault(phone, "PUT", sampleBox(1), "*").Code != 204 || requestVault(tablet, "GET", nil, "").Code != 200 {
+		t.Fatal("restart")
+	}
+	r := httptest.NewRequest("POST", "/api/logout", nil)
+	r.AddCookie(phone)
+	r.Header.Set("X-Mimaji", "1")
+	w := httptest.NewRecorder()
+	api(w, r)
+	initStore()
+	if w.Code != 204 || requestVault(phone, "GET", nil, "").Code != 401 || requestVault(tablet, "GET", nil, "").Code != 200 {
+		t.Fatal("individual revocation")
+	}
+	t.Setenv("MIMAJI_ACCESS", random())
+	initStore()
+	if requestVault(tablet, "GET", nil, "").Code != 401 || requestVault(tablet, "PUT", sampleBox(2), tag(sampleBox(1))).Code != 401 {
+		t.Fatal("old device survived rotation")
+	}
+	if e := atomic(pairedFile, []byte("broken")); e != nil {
+		t.Fatal(e)
+	}
+	initStore()
+	pair(code, 503)
+}

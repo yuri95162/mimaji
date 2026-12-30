@@ -51,6 +51,58 @@ var dir, code string
 var mu sync.Mutex
 var sessions = map[string]time.Time{}
 
+// Only random device credentials are held by the apps. The NAS stores
+// verifiers bound to the current access code, never the bearer values.
+const pairedFile = "paired-devices.json"
+
+var paired map[string]bool
+
+func loadPairs() {
+	paired = map[string]bool{}
+	data, err := os.ReadFile(filepath.Join(dir, pairedFile))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || json.Unmarshal(data, &paired) != nil || paired == nil {
+		paired = nil
+		log.Print("Cannot read paired devices; mobile pairing disabled")
+	}
+}
+func deviceVerifier(sid string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(code+"\x00"+sid)))
+}
+func trusted(sid string) bool {
+	return len(sid) == 35 && strings.HasPrefix(sid, "m1_") && paired[deviceVerifier(sid)]
+}
+
+// Called with mu held. A failed disk write must not change active grants.
+func updatePairs(old, next string) error {
+	if paired == nil {
+		return fmt.Errorf("device registry unavailable")
+	}
+	updated := make(map[string]bool, len(paired)+1)
+	for id, ok := range paired {
+		if ok {
+			updated[id] = true
+		}
+	}
+	if old != "" {
+		delete(updated, deviceVerifier(old))
+	}
+	if next != "" {
+		updated[deviceVerifier(next)] = true
+	}
+	raw, err := json.Marshal(updated)
+	if err != nil {
+		return err
+	}
+	if err = atomic(pairedFile, raw); err != nil {
+		return err
+	}
+	paired = updated
+	return nil
+}
+
 type loginFailure struct {
 	peer netip.Addr
 	at   time.Time
@@ -129,6 +181,7 @@ func initStore() {
 		}
 		log.Println("Access code is in the mounted data directory: access.txt")
 	}
+	loadPairs()
 	if len(code) < 20 {
 		log.Fatal("Access code requires at least 20 bytes")
 	}
@@ -177,9 +230,9 @@ func api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
-		expires := sessions[c.Value]
+		authorized := time.Now().Before(sessions[c.Value]) || trusted(c.Value)
 		mu.Unlock()
-		if !time.Now().Before(expires) {
+		if !authorized {
 			fail(401)
 			return
 		}
@@ -236,14 +289,23 @@ func api(w http.ResponseWriter, r *http.Request) {
 			fail(401)
 			return
 		}
+		if r.Header.Get("X-Mimaji-Pair") == "mobile-v1" {
+			id := "m1_" + random()
+			if updatePairs(sid, id) != nil {
+				fail(503)
+				return
+			}
+			cookie(id, 0)
+		} else {
+			id := random()
+			sessions[id] = now.Add(7 * 24 * time.Hour)
+			cookie(id, 604800)
+		}
 		delete(sessions, sid)
-		id := random()
-		sessions[id] = now.Add(7 * 24 * time.Hour)
-		cookie(id, 604800)
 		w.WriteHeader(204)
 		return
 	}
-	if _, ok := sessions[sid]; !ok {
+	if _, ok := sessions[sid]; !ok && !trusted(sid) {
 		fail(401)
 		return
 	}
@@ -286,6 +348,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/api/logout" && r.Method == "POST" {
+		if trusted(sid) && updatePairs(sid, "") != nil {
+			fail(503)
+			return
+		}
 		delete(sessions, sid)
 		cookie("", -1)
 		w.WriteHeader(204)

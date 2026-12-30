@@ -124,7 +124,30 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   if result==errSecItemNotFound{return SecItemAdd(davQuery.merging(values){_,b in b} as CFDictionary,nil)==errSecSuccess}
   return result==errSecSuccess
  }
+ // Keep the device credential out of shared cookies, backups and iCloud.
+ private var pairingQuery:[String:Any]{
+  [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"cn.mimaji.pair.v1",kSecAttrAccount as String:host]
+ }
+ private func pairing()->String?{
+  var q=pairingQuery
+  q[kSecReturnData as String]=true
+  var result:CFTypeRef?
+  guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let bytes=result as? Data else{return nil}
+  return String(data:bytes,encoding:.utf8)
+ }
+ private func remember(_ sid:String)throws{
+  let attrs:[String:Any]=[kSecValueData as String:Data(sid.utf8),kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+  var status=SecItemUpdate(pairingQuery as CFDictionary,attrs as CFDictionary)
+  if status==errSecItemNotFound{status=SecItemAdd(pairingQuery.merging(attrs){_,b in b} as CFDictionary,nil)}
+  guard status==errSecSuccess else{throw Issue("本机未能保存设备授权，请重新验证")}
+ }
+ func revokePairing() async throws{
+  _=try await send("/api/logout",body:Data())
+  SecItemDelete(pairingQuery as CFDictionary)
+  needsCode=true;online=false
+ }
  func reset(){
+  SecItemDelete(pairingQuery as CFDictionary)
   _=davClear()
   stopSharing()
   pending=nil;events=[];lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
@@ -142,7 +165,9 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func select(_ next:String) async throws{
   let g=generation
   guard let url=URL(string:next+"/healthz") else{throw Issue("地址无效")}
-  let (raw,response)=try await session.data(for:URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12))
+  var check=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+  check.httpShouldHandleCookies=false
+  let (raw,response)=try await session.data(for:check)
   guard g==generation,(response as? HTTPURLResponse)?.statusCode==200,
     String(data:raw,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines)=="ok" else{throw Issue("没有连接到密码集，请检查网址和 Tailscale 状态")}
   reset()
@@ -162,6 +187,11 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func send(_ path:String,body:Data?=nil,tag:String?=nil)async throws->(Data,HTTPURLResponse){
   guard let url=URL(string:host+path) else{throw Issue("服务地址无效")}
   var r=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
+  let origin=host
+  let credential=pairing()
+  r.httpShouldHandleCookies=false
+  if let credential=credential{r.setValue("mmj="+credential,forHTTPHeaderField:"Cookie")}
+  if path=="/api/connect"{r.setValue("mobile-v1",forHTTPHeaderField:"X-Mimaji-Pair")}
   r.setValue("1",forHTTPHeaderField:"X-Mimaji")
   if path.hasPrefix("/api/inbox") || path.hasPrefix("/api/mailcode"){
    guard open else{throw Issue("请先解锁密码库")}
@@ -177,9 +207,21 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   }
   let (bytes,resp)=try await session.data(for:r)
   guard let h=resp as? HTTPURLResponse else{throw Issue("服务响应无效")}
+  guard host==origin else{throw Issue("服务已切换，请重新连接")}
+  if path=="/api/connect",h.statusCode==204{
+   guard let header=h.value(forHTTPHeaderField:"Set-Cookie"),
+         let sid=HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":header],for:url).first(where:{$0.name=="mmj"})?.value,
+         sid.range(of:"^[A-Za-z0-9_-]{32,35}$",options:.regularExpression) != nil else{throw Issue("未收到设备授权")}
+   try remember(sid)
+  }
   switch h.statusCode{
   case 200,204,304:return (bytes,h)
-  case 401:needsCode=true;online=false;throw Issue("请验证设备访问码")
+  case 401:
+   if path != "/api/connect",credential==pairing(){
+    SecItemDelete(pairingQuery as CFDictionary)
+    needsCode=true;online=false
+   }
+   throw Issue("请验证设备访问码")
   case 403:throw Issue("访问被拒绝，请同步密码库并核对授权")
   case 412:conflict=true;online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
   case 429:throw Issue("尝试过多，请稍后再试")
