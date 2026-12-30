@@ -2261,3 +2261,19 @@ dialog header.editTop{display:flex;align-items:center;justify-content:space-betw
 .mailItem [data-mailpick]:checked:after{content:"✓";color:white;font-size:13px}
 .mailItem:has([data-mailpick]:checked){box-shadow:inset 0 0 0 1.5px #528cee}
 @media(max-width:370px){.archiveTitle.choosing h2{display:none}}
+
+.formbody .categoryPanel {margin:10px 0 18px;padding:0 12px;border:1px solid var(--line);border-radius:18px;background:var(--white)}
+.categoryPanel summary,.categoryPanel button {display:flex;align-items:center;gap:10px;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.categoryPanel summary {min-height:68px;font-weight:600;list-style:none}
+.categoryPanel summary::-webkit-details-marker {display:none}
+.categoryPanel summary span {flex:1}
+.categoryPanel small {display:block;font-weight:400;color:var(--muted);margin-bottom:3px}
+.categoryPanel i {display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:10px;color:var(--tone);background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.categoryPanel summary i {width:40px;height:40px;border-radius:13px}
+.categoryPanel[open] summary>.ico {transform:rotate(180deg)}
+.categoryPanel>div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-bottom:12px}
+.categoryPanel button {min-height:52px;font-size:14px;gap:7px;padding:7px 9px;background:#6982b00e;border-radius:13px;border:1px solid transparent}
+.categoryPanel button:is(:hover,[aria-pressed=true]) {border-color:var(--blue);background:#1976ff10;color:var(--blue)}
+.categoryPanel button:active {background:#1976ff24}
+.genoptions #len {height:44px;touch-action:none}
+.genresult #generated {min-height:calc(4.29em + 40px);font-size:clamp(15px,4vw,19px)}

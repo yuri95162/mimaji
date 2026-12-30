@@ -569,7 +569,7 @@ open class Main:ComponentActivity(){
    }
    return
   }
-  val groups=all.filter{it.optLong("trash")==0L}.map{it.text("group")}.filter{it.isNotBlank()}.distinct().sorted()
+  val groups=remember(data){all.filter{it.optLong("trash")==0L}.map{it.text("group")}.filter{it.isNotBlank()}.distinct().sorted()}
   val current=all.find{it.text("uid")==selected}
   val edit=editing
   val tabs=listOf("密码","验证码","生成器","设置")
@@ -728,9 +728,10 @@ open class Main:ComponentActivity(){
        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
         (listOf("全部","收藏")+(if(filter=="回收站")listOf("回收站") else emptyList())+groups).distinct().forEach{g->
          val on=filter==g
-         Row(Modifier.clip(CircleShape).background(if(on)accent else surfaceColor).clickable{filter=g}.padding(horizontal=16.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
+         val background by androidx.compose.animation.animateColorAsState(if(on)accent else surfaceColor,animationSpec=androidx.compose.animation.core.tween(120),label="分类")
+         Row(Modifier.clip(RoundedCornerShape(15.dp)).background(background).clickable{filter=g}.padding(horizontal=14.dp,vertical=11.dp),horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
           val fg=if(on)MaterialTheme.colorScheme.onPrimary else LocalContentColor.current
-          if(g=="收藏"||g=="回收站")Glyph(if(g=="收藏")"Star" else "Trash2",15,fg)
+          Glyph(when(g){"全部"->"LayoutGrid";"收藏"->"Star";"回收站"->"Trash2";else->categoryStyle(g).first},15,fg)
           Text(g,fontSize=14.sp,lineHeight=20.sp,color=fg,fontWeight=FontWeight.Medium)
          }
         }
@@ -1396,8 +1397,7 @@ open class Main:ComponentActivity(){
   return if(i<0)fallback else forms[r.text("group")]?.get(i+1)?:fallback
  }
  private val fields=mapOf("platform" to "平台","user" to "账号","pass" to "密码","link" to "网址","name" to "名称","group" to "分类","totp" to "验证码密钥","tags" to "标签","note" to "备注")
- @Composable private fun CategoryMark(name:String,small:Boolean=false){
-  val (icon,tint)=when(name){
+ @Composable private fun categoryStyle(name:String)=when(name){
    "登录账号"->"KeyRound" to Color(0xff3679eb)
    "银行账户"->"Landmark" to Color(0xff009882)
    "API"->"Server" to Color(0xff8253d9)
@@ -1406,9 +1406,14 @@ open class Main:ComponentActivity(){
    "无线网络"->"Wifi" to Color(0xff178cac)
    else->"Layers" to accent
   }
+ @Composable private fun CategoryMark(name:String,small:Boolean=false){
+  val (icon,tint)=categoryStyle(name)
   Box(Modifier.size(if(small)28.dp else 40.dp).background(tint.copy(.13f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
    Glyph(icon,if(small)17 else 22,tint)
   }
+ }
+ @Composable private fun LengthLabel(preview:IntState){
+  Text("${preview.intValue} 位",Modifier.widthIn(min=56.dp).background(accent.copy(.09f),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),color=accent,fontWeight=FontWeight.Bold)
  }
  // Track pixels in the platform widget. Only commit the chosen length on release.
  @Composable private fun LengthBar(length:Int,enabled:Boolean,commit:(Int)->Unit){
@@ -1417,7 +1422,7 @@ open class Main:ComponentActivity(){
   val tint=accent.toArgb()
   Row(verticalAlignment=Alignment.CenterVertically){
    Text("密码长度",Modifier.weight(1f))
-   Text("${preview.intValue} 位",Modifier.background(accent.copy(.09f),RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=4.dp),color=accent,fontWeight=FontWeight.Bold)
+   LengthLabel(preview)
   }
   androidx.compose.ui.viewinterop.AndroidView(modifier=Modifier.fillMaxWidth().height(52.dp),factory={ctx->
    object:android.widget.SeekBar(ctx){

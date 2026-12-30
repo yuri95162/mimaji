@@ -59,6 +59,24 @@ s=s.replace("try await v.load(silent:true)","return")
 s=s.replace('var tab=0','var tab=Int(ProcessInfo.processInfo.environment["SHOT"] ?? "0") ?? 0')
 s=s.replace('var path=[String]()','var path=ProcessInfo.processInfo.environment["SHOT"]=="detail" ? ["0"]:[]')
 s=s.replace('var draft:Draft?', 'var draft:Draft? = ProcessInfo.processInfo.environment["SHOT"]=="edit" ? Draft(row:["uid":"0","platform":"工行","group":"银行账户","pass":"sample","user":"hello@example.com"],tag:"demo"):nil')
+s=s.replace('var expanded=false','var expanded=true')
+s=s.replace('func makeUIView(context:Context)->Bar{Bar(frame:.zero)}',"""func makeUIView(context:Context)->Bar{
+ let probe=Bar(frame:.zero)
+ var commits=[Int]()
+ probe.commit={commits.append($0)}
+ for end in [64,12,48,32]{
+  probe.slider.sendActions(for:.touchDown)
+  let start=probe.slider.value
+  for i in 1...260{
+   probe.slider.value=start+(Float(end)-start)*Float(i)/260
+   probe.slider.sendActions(for:.valueChanged)
+  }
+  precondition(probe.previous==end)
+  probe.slider.sendActions(for:.touchUpInside)
+ }
+ precondition(commits==[64,12,48,32])
+ return Bar(frame:.zero)
+}""")
 # Mark a visible SwiftUI page, not just the arrival of sample data.
 s=s.replace('struct NativeLibrary:View {', """
 extension View{

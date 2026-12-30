@@ -207,6 +207,7 @@ private struct LengthControl:UIViewRepresentable {
   let number=UILabel()
   var commit:((Int)->Void)?
   var previous = -1
+  var dragging=false
   override init(frame:CGRect){
    super.init(frame:frame)
    let title=UILabel()
@@ -220,6 +221,7 @@ private struct LengthControl:UIViewRepresentable {
    slider.minimumValue=12
    slider.maximumValue=64
    slider.accessibilityLabel="密码长度"
+   slider.addTarget(self,action:#selector(began),for:.touchDown)
    slider.addTarget(self,action:#selector(changed),for:.valueChanged)
    slider.addTarget(self,action:#selector(ended),for:[.touchUpInside,.touchUpOutside,.touchCancel])
    let stack=UIStackView(arrangedSubviews:[header,slider])
@@ -235,11 +237,13 @@ private struct LengthControl:UIViewRepresentable {
    number.text="\(n) 位"
    slider.accessibilityValue=number.text
   }
+  @objc func began(){dragging=true}
   @objc func changed(){
    show(Int(slider.value.rounded()))
-   if !slider.isTracking{ended()}
+   if !dragging && !slider.isTracking{ended()}
   }
   @objc func ended(){
+   dragging=false
    let n=Int(slider.value.rounded())
    show(n)
    commit?(n)
@@ -466,11 +470,11 @@ struct NativeLibrary:View {
      ForEach(visibleGroups,id:\.self){g in
       Button{filter=g}label:{
        HStack(spacing:5){
-        if g=="收藏"{Image(systemName:"star").font(.caption)}
-        if g=="回收站"{Image(systemName:"trash").font(.caption)}
+        Image(systemName:categorySymbol(g)).font(.system(size:14,weight:.medium))
         Text(g)
-       }.font(.subheadline.weight(.medium)).foregroundColor(filter==g ? .white:.primary).padding(.horizontal,16).frame(height:36)
-        .background(filter==g ? blue:Color(uiColor:.secondarySystemGroupedBackground).opacity(0.82),in:Capsule())
+       }.font(.subheadline.weight(.medium)).foregroundColor(filter==g ? .white:.primary).padding(.horizontal,14).frame(height:42)
+        .background(filter==g ? blue:Color(uiColor:.secondarySystemGroupedBackground).opacity(0.9),in:RoundedRectangle(cornerRadius:15))
+        .animation(.easeOut(duration:0.12),value:filter==g)
       }
      }
     }
@@ -560,7 +564,8 @@ struct NativeLibrary:View {
     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
    }.padding(14).panel(19).id("saveGenerator")
    }.disabled(v.writing)
-   if !rows.isEmpty{Text("已保存 · \(rows.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(rows)}
+   let saved=rows
+   if !saved.isEmpty{Text("已保存 · \(saved.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(saved)}
   }
  }
  func sync(){v.perform{try await v.load();v.message="同步完成"}}
@@ -906,6 +911,20 @@ struct RelatedEditor:View {
   }
  }
 }
+private func categorySymbol(_ g:String)->String{
+ switch g{
+ case "全部":return "square.grid.2x2.fill"
+ case "收藏":return "star.fill"
+ case "回收站":return "trash"
+ case "银行账户":return "building.columns.fill"
+ case "登录账号":return "key.fill"
+ case "API":return "server.rack"
+ case "邮箱":return "envelope.fill"
+ case "证件":return "person.text.rectangle.fill"
+ case "无线网络":return "wifi"
+ default:return "square.stack.3d.up.fill"
+ }
+}
 private let categories=["登录账号", "银行账户", "API", "邮箱", "证件", "无线网络"]
 private let forms:[String:[String]]=[
 "登录账号":["账号", "平台", "账号", "密码", "网址"],
@@ -932,10 +951,9 @@ private struct CategoryFields:View{
  @State private var expanded=false
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
  func badge(_ g:String,_ small:Bool)->some View{
-  let icons=["key.fill","building.columns.fill","server.rack","envelope.fill","person.text.rectangle.fill","wifi","square.stack.3d.up.fill"]
   let colors:[Color]=[.blue,.teal,.purple,.orange,.pink,.cyan,.indigo]
   let i=categories.firstIndex(of:g) ?? 6
-  return Image(systemName:icons[i]).font(.system(size:small ? 15:19,weight:.medium)).foregroundColor(colors[i]).frame(width:small ? 28:40,height:small ? 28:40).background(colors[i].opacity(0.13),in:RoundedRectangle(cornerRadius:11))
+  return Image(systemName:categorySymbol(g)).font(.system(size:small ? 15:19,weight:.medium)).foregroundColor(colors[i]).frame(width:small ? 28:40,height:small ? 28:40).background(colors[i].opacity(0.13),in:RoundedRectangle(cornerRadius:11))
  }
  var options:some View{
   let others=Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !categories.contains($0)})

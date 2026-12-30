@@ -69,6 +69,40 @@ const categoryForms = {"登录账号": ["账号", "平台", "账号", "密码", 
 function categoryForm(group){
   return Object.hasOwn(categoryForms,group) ? categoryForms[group] : categoryForms['登录账号'];
 }
+function setupCategoryPanel(){
+  const select=$('#groupChoice');
+  const panel=document.createElement('details');
+  panel.className='categoryPanel';
+  const summary=document.createElement('summary');
+  const grid=document.createElement('div');
+  const icons=['KeyRound','Landmark','Server','Inbox','CreditCard','Wifi'];
+  const colors=['#3679eb','#009882','#8253d9','#db792b','#cf527c','#178cac'];
+  const badge=i=>'<i style="--tone:'+(colors[i]||'#516bc9')+'">'+I(icons[i]||'Layers',18)+'</i>';
+  const buttons=Array.from(select.options,(option,index)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.innerHTML=badge(index-1)+esc(option.text);
+    button.onclick=()=>{
+      select.selectedIndex=index;
+      panel.open=false;
+      summary.focus({preventScroll:true});
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    return button;
+  });
+  const sync=()=>{
+    const index=select.selectedIndex;
+    summary.innerHTML=badge(index-1)+'<span><small>分类</small>'+esc(index?select.options[index].text:'选择分类')+'</span>'+I('ChevronDown',17);
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(index===i)));
+  };
+  grid.append(...buttons.slice(1),buttons[0]);
+  panel.append(summary,grid);
+  const label=select.closest('label');
+  label.style.display='none';
+  label.after(panel);
+  select.addEventListener('change',sync);
+  sync();
+}
 function refreshCategory(){
   const form=categoryForm(val('groupChoice').slice(6));
   ['platform','user','pass','link'].forEach((key,i)=>{
@@ -265,6 +299,7 @@ function edit(d = empty(), isNew = false) {
   $$('#linkedRows .custom').forEach((n,i)=>bindField(n,d.refs[i]));
   sheet.querySelectorAll('[data-a=see]').forEach(el=>el.remove());
   sheet.querySelector('header h2').insertAdjacentHTML('afterend',privacyButton());
+  setupCategoryPanel();
   refreshCategory();
   maskEditor();
   chooseBrand();
