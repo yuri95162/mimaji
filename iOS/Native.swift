@@ -199,18 +199,59 @@ struct PrivacyControl:View{
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
  }
 }
-private struct LengthControl:View {
+// Keep touch tracking and the live counter outside the SwiftUI render loop.
+private struct LengthControl:UIViewRepresentable {
  @Binding var count:Int
- @State private var position=20.0
- @State private var dragging=false
- var body:some View {
-  HStack{Text("密码长度");Spacer();Text(String(Int(position.rounded()))).bold().foregroundColor(.blue).monospacedDigit()}
-  Slider(value:$position,in:12...64,onEditingChanged:{active in
-   dragging=active
-   if !active{count=Int(position.rounded())}
-  }).accessibilityLabel("密码长度").accessibilityValue("\(Int(position.rounded())) 位")
-   .onAppear{position=Double(count)}
-   .onChange(of:position){value in if !dragging{count=Int(value.rounded())}}
+ final class Bar:UIView {
+  let slider=UISlider()
+  let number=UILabel()
+  var commit:((Int)->Void)?
+  var previous = -1
+  override init(frame:CGRect){
+   super.init(frame:frame)
+   let title=UILabel()
+   title.text="密码长度"
+   title.font = .preferredFont(forTextStyle:.body)
+   number.textColor = .systemBlue
+   number.font = .monospacedDigitSystemFont(ofSize:16,weight:.semibold)
+   number.textAlignment = .right
+   number.setContentHuggingPriority(.required,for:.horizontal)
+   let header=UIStackView(arrangedSubviews:[title,number])
+   slider.minimumValue=12
+   slider.maximumValue=64
+   slider.accessibilityLabel="密码长度"
+   slider.addTarget(self,action:#selector(changed),for:.valueChanged)
+   slider.addTarget(self,action:#selector(ended),for:[.touchUpInside,.touchUpOutside,.touchCancel])
+   let stack=UIStackView(arrangedSubviews:[header,slider])
+   stack.axis = .vertical
+   stack.translatesAutoresizingMaskIntoConstraints=false
+   addSubview(stack)
+   NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:leadingAnchor),stack.trailingAnchor.constraint(equalTo:trailingAnchor),stack.topAnchor.constraint(equalTo:topAnchor),stack.bottomAnchor.constraint(equalTo:bottomAnchor),slider.heightAnchor.constraint(equalToConstant:48)])
+  }
+  required init?(coder:NSCoder){fatalError()}
+  func show(_ n:Int){
+   guard previous != n else{return}
+   previous=n
+   number.text="\(n) 位"
+   slider.accessibilityValue=number.text
+  }
+  @objc func changed(){
+   show(Int(slider.value.rounded()))
+   if !slider.isTracking{ended()}
+  }
+  @objc func ended(){
+   let n=Int(slider.value.rounded())
+   show(n)
+   commit?(n)
+  }
+ }
+ func makeUIView(context:Context)->Bar{Bar(frame:.zero)}
+ func updateUIView(_ bar:Bar,context:Context){
+  bar.commit={count=$0}
+  if !bar.slider.isTracking{
+   bar.slider.value=Float(count)
+   bar.show(count)
+  }
  }
 }
 
@@ -500,11 +541,11 @@ struct NativeLibrary:View {
    VStack(alignment:.leading,spacing:16){
     HStack{Label("随机密码",systemImage:"key.fill").font(.subheadline.weight(.medium));Spacer()
      Button{roll()}label:{Image(systemName:"arrow.clockwise").frame(width:40,height:40).background(.white.opacity(0.18),in:Circle())}.accessibilityLabel("重新生成")}
-    Text(v.shown ? generated:"•••• •••• •••• ••••").font(.system(size:21,weight:.semibold,design:.monospaced)).lineLimit(nil).fixedSize(horizontal:false,vertical:true).frame(minHeight:42).privacySensitive()
+    Text(v.shown ? generated:"•••• •••• •••• ••••").font(.system(size:18,weight:.semibold,design:.monospaced)).lineLimit(3,reservesSpace:true).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading).privacySensitive()
     Button{copy(generated)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
    }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
    VStack(spacing:10){
-    LengthControl(count:Binding(get:{count},set:{value in if count != value{count=value;generated=randomPass(value,symbols)}}))
+    LengthControl(count:Binding(get:{count},set:{value in if count != value{count=value;generated=randomPass(value,symbols)}})).frame(height:76)
     Divider()
     Toggle("包含特殊符号",isOn:$symbols).onChange(of:symbols){_ in roll()}
    }.padding(18).panel()
@@ -888,6 +929,39 @@ private struct CategoryFields:View{
   if category=="API"{return ["platform","user","link"]}
   return ["platform","user","pass","link"]
  }
+ @State private var expanded=false
+ @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ func badge(_ g:String,_ small:Bool)->some View{
+  let icons=["key.fill","building.columns.fill","server.rack","envelope.fill","person.text.rectangle.fill","wifi","square.stack.3d.up.fill"]
+  let colors:[Color]=[.blue,.teal,.purple,.orange,.pink,.cyan,.indigo]
+  let i=categories.firstIndex(of:g) ?? 6
+  return Image(systemName:icons[i]).font(.system(size:small ? 15:19,weight:.medium)).foregroundColor(colors[i]).frame(width:small ? 28:40,height:small ? 28:40).background(colors[i].opacity(0.13),in:RoundedRectangle(cornerRadius:11))
+ }
+ var options:some View{
+  let others=Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !categories.contains($0)})
+  return VStack(spacing:6){
+   LazyVGrid(columns:[GridItem(.adaptive(minimum:128),spacing:8)],spacing:8){
+    ForEach(categories+others.sorted(),id:\.self){g in
+     let selected=g==category
+     Button{choose(g)}label:{
+      HStack(spacing:6){
+       badge(g,true)
+       Text(g).font(.subheadline.weight(.medium)).lineLimit(2).minimumScaleFactor(0.84)
+       Spacer(minLength:0)
+       if selected{Image(systemName:"checkmark").font(.caption.bold()).foregroundColor(blue)}
+      }.padding(.horizontal,8).frame(minHeight:52)
+       .background(selected ? blue.opacity(0.10):Color.secondary.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
+       .overlay(RoundedRectangle(cornerRadius:14).stroke(selected ? blue:Color.clear))
+     }.buttonStyle(.plain)
+    }
+   }
+   HStack{
+    Button{custom="";creating=true}label:{Label("自定义分类",systemImage:"plus")}
+    Spacer()
+    Button("移出分类"){choose("")}.foregroundColor(.secondary)
+   }.font(.subheadline).buttonStyle(.borderless).frame(minHeight:44)
+  }
+ }
  var basic:some View{
     Section("基本信息"){ForEach(mainKeys,id:\.self){k in
      let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
@@ -901,6 +975,8 @@ private struct CategoryFields:View{
  }
  var category:String{d.row.str("group")}
  func choose(_ value:String){
+  withAnimation(reduceMotion ? nil:.easeOut(duration:0.14)){expanded=false}
+  guard value != category else{return}
   d.row["group"]=value
   v.checkpoint(d.row,tag:d.tag)
  }
@@ -916,13 +992,21 @@ private struct CategoryFields:View{
  }
  var body:some View{
   Section{
-   Menu{
-    ForEach(categories,id:\.self){g in Button(g){choose(g)}}
-    Divider()
-    ForEach(Array(Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !categories.contains($0)})).sorted(),id:\.self){g in Button(g){choose(g)}}
-    Button("自定义分类"){custom="";creating=true}
-    Button("移出分类"){choose("")}
-   }label:{HStack{Label("分类",systemImage:"square.grid.2x2");Spacer();Text(category.isEmpty ? "未分类":category);Image(systemName:"chevron.up.chevron.down").font(.caption)}}
+   Button{
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),to:nil,from:nil,for:nil)
+    withAnimation(reduceMotion ? nil:.easeOut(duration:0.16)){expanded.toggle()}
+   }label:{
+    HStack(spacing:12){
+     badge(category,false)
+     VStack(alignment:.leading,spacing:3){
+      Text("分类").font(.caption).foregroundStyle(.secondary)
+      Text(category.isEmpty ? "选择分类":category).font(.headline).lineLimit(1)
+     }
+     Spacer()
+     Image(systemName:"chevron.down").font(.subheadline.bold()).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 180:0))
+    }.contentShape(Rectangle()).padding(.vertical,4)
+   }.buttonStyle(.plain)
+   if expanded{options}
    .alert("自定义分类",isPresented:$creating){
     TextField("分类名称",text:$custom)
     Button("取消",role:.cancel){}
