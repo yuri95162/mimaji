@@ -220,6 +220,8 @@ struct NativeLibrary:View {
   let store=UserDefaults.standard,id=backupID
   guard let bookmark=store.data(forKey:id),store.string(forKey:id+".tag") != snap.tag,
     Date().timeIntervalSince1970-store.double(forKey:id+".last")>=86400 else{return}
+  guard v.activeBackups.insert(id).inserted else{return}
+  defer{v.activeBackups.remove(id)}
   do{
    let name=try await Task.detached(priority:.utility){ () throws -> String in
     var stale=false
@@ -232,11 +234,12 @@ struct NativeLibrary:View {
     guard try Data(contentsOf:dest)==data else{throw Issue("写入校验失败")}
     return dest.lastPathComponent
    }.value
-   guard store.data(forKey:id)==bookmark else{return}
+   guard store.data(forKey:id)==bookmark,backupID==id else{return}
    store.set(snap.tag,forKey:id+".tag");store.set(Date().timeIntervalSince1970,forKey:id+".last")
    store.set(name,forKey:id+".name")
    folderStatus="已写入所选目录";v.event("自动备份已写入目录")
   }catch{
+   guard store.data(forKey:id)==bookmark,backupID==id else{return}
    folderStatus="自动备份失败，请检查目录权限和空间"
    v.message=folderStatus;v.event(folderStatus)
   }

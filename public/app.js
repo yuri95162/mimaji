@@ -356,8 +356,22 @@ function lock() {
   } else if (isDemo) boot();
   else gate('unlock');
 }
-async function upload(box, expected) {
-  return request('vault', 'PUT', JSON.stringify(box), { 'If-Match': expected });
+async function upload(box, expected, token) {
+  try {
+    const res = await request('vault', 'PUT', JSON.stringify(box), { 'If-Match': expected });
+    if (!res.headers.get('ETag')) throw Error('服务器未返回版本号');
+    return res;
+  } catch (error) {
+    if (token !== epoch || (error.status && error.status < 500)) throw error;
+    // A timeout does not tell us whether the server committed the write.
+    try {
+      const check = await request('vault');
+      const saved = await check.json();
+      if (check.headers.get('ETag') && saved.format === box.format &&
+          saved.ct === box.ct && saved.salt === box.salt && saved.iv === box.iv) return check;
+    } catch {}
+    throw error;
+  }
 }
 async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
   let token = epoch,
@@ -366,7 +380,7 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
     const box = await seal(d, newKey, newSalt);
     if (epoch !== token) return;
     try {
-      const r = await upload(box, t);
+      const r = await upload(box, t, token);
       if (epoch !== token) return;
       etag = r.headers.get('ETag');
       key = newKey;
@@ -374,19 +388,7 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
       sync = '已同步';
     } catch (e) {
       if (epoch !== token) return;
-      let uncertain=!e.status||e.status>=500;
-      if(uncertain){
-        try{
-          const check=await request('vault');
-          const saved=await check.json();
-          if(epoch!==token)return;
-          if(saved.ct===box.ct&&saved.salt===box.salt&&saved.iv===box.iv&&check.headers.get('ETag')){
-            etag=check.headers.get('ETag');key=newKey;salt=newSalt;sync='已同步';
-            db=d;failed=null;dismiss(true);after();draw();syncBack();toast('已从 NAS 确认保存');return;
-          }
-        }catch{}
-        if(epoch!==token)return;
-      }
+      const uncertain = !e.status || e.status >= 500;
       failed = box;
       sync = uncertain?'待确认':'未保存';
       statusBar();

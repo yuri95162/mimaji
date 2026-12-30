@@ -168,7 +168,7 @@ async function rowAction(a, id) {
     );
   if (a === 'quick') {
     return modal(
-      label(r),
+      recordTitle(r),
       (r.user ? option('fastuser', '复制账号', 'UserRound', id) : '') +
         (r.pass ? option('fastpass', '复制密码', 'Copy', id) : '') +
         (r.totp ? option('fastcode', '复制验证码', 'Timer', id) : '') +
@@ -186,7 +186,7 @@ async function rowAction(a, id) {
   if (a === 'rowtrash')
     return modal(
       '移至回收站？',
-      info(label(r) + ' 可在回收站恢复。'),
+      info(recordTitle(r) + ' 可在回收站恢复。'),
       action('close', '取消', 'secondary') + action('ok', '移至回收站', 'primary red'),
       () =>
         commit(

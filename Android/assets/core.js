@@ -10,7 +10,7 @@ const esc = (x) =>
 const enc = new TextEncoder(),
   dec = new TextDecoder(),
   random = (n) => crypto.getRandomValues(new Uint8Array(n));
-const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const bytes = s => {const raw=atob(s),out=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);return out;};
 function b64(a) {
   a = new Uint8Array(a);
   let s = '';
@@ -75,6 +75,7 @@ function empty() {
     tags: '',
     expires: '',
     link: '',
+    linkCleared: false,
     linkTitle: '',
     note: '',
     state: '',
@@ -100,7 +101,7 @@ function normalize(obj) {
         need(Array.isArray(x[k]));
         r[k] = x[k].map((f) => {
           need(f && typeof f.value === 'string');
-          return { name: String(f.name ?? ''), value: f.value, secret: f.secret !== false };
+          return { ...f, name: String(f.name ?? ''), value: f.value, secret: f.secret !== false };
         });
       } else if (typeof r[k] === 'string') r[k] = String(x[k]);
       else if (typeof r[k] === 'number') {
@@ -111,16 +112,16 @@ function normalize(obj) {
     need(/^[\w-]{1,80}$/.test(r.uid) && !seen.has(r.uid), '记录编号缺失或重复');
     seen.add(r.uid);
     if (!types.includes(r.kind)) r.kind = '其他资料';
-    return r;
+    return {...x,...r};
   });
   return {
-    rows,
+    ...obj, rows,
     timeout: [1, 5, 10, 15, 30].includes(obj.timeout) ? obj.timeout : 5,
     privacy: !!obj.privacy,
   };
 }
 async function parseBackup(file, pass) {
-  need(file && file.size > 0 && file.size <= 20 * 1024 * 1024, '请选择 20 MB 以内的加密备份或钥集 HTML');
+  need(file && file.size > 0 && file.size <= 44 * 1024 * 1024, '请选择 44 MB 以内的加密备份或钥集 HTML');
   let s = (await file.text()).trim(),
     x;
   let match = s.match(

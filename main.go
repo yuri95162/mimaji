@@ -59,10 +59,11 @@ var failures []loginFailure
 var interactiveToken string
 
 const limit = 16 << 20
+const largeLimit = 40 << 20
 
 func uploadLimit() int64 {
 	if os.Getenv("MIMAJI_LARGE_VAULT") == "1" {
-		return 40 << 20
+		return largeLimit
 	}
 	return limit
 }
@@ -1037,12 +1038,47 @@ func sendBackup(w http.ResponseWriter, r *http.Request, current []byte) {
 }
 
 func uploadBackup(parent context.Context, current []byte, account, secret string) (string, string, int) {
-	name := "Mimaji-" + time.Now().UTC().Format("20060102-150405") + "-" + random()[:10] + ".json"
+	return putBackup(parent, current, account, secret, cloudName())
+}
+func cloudName() string {
+	return "Mimaji-" + time.Now().UTC().Format("20060102-150405") + "-" + random()[:10] + ".json"
+}
+
+const davFolder = "https://dav.jianguoyun.com/dav/Mimaji/"
+
+// An interrupted PUT may already have committed. Only count a verified copy.
+func checkRemote(p *pendingCopy, account, secret string) (matches bool, code int) {
+	if !regexp.MustCompile("^Mimaji-[0-9]{8}-[0-9]{6}-[a-zA-Z0-9_-]{10}[.]json$").MatchString(p.Name) {
+		return false, 400
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 32*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, davFolder+p.Name, nil)
+	if err != nil {
+		return false, 500
+	}
+	req.SetBasicAuth(account, secret)
+	res, err := backupHTTP.Do(req)
+	if err != nil {
+		return false, 502
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return false, res.StatusCode
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(res.Body, largeLimit+1))
+	if err != nil || n > largeLimit {
+		return false, 502
+	}
+	return fmt.Sprintf("\"%x\"", h.Sum(nil)) == p.Digest, 0
+}
+
+func putBackup(parent context.Context, current []byte, account, secret, name string) (string, string, int) {
 	ctx, cancel := context.WithTimeout(parent, 32*time.Second)
 	defer cancel()
-	const folder = "https://dav.jianguoyun.com/dav/Mimaji/"
 	for _, method := range []string{"MKCOL", "PUT"} {
-		path := folder
+		path := davFolder
 		var payload io.Reader
 		if method == "PUT" {
 			path += name
@@ -1080,11 +1116,16 @@ type backupSummary struct {
 	Events  []backupEvent `json:"events"`
 	Failed  bool          `json:"failed"`
 }
+type pendingCopy struct {
+	Name, Digest string
+	At           int64
+}
 type dailyState struct {
-	Local, Cloud     string
-	LocalAt, CloudAt int64
-	Files            []string
-	Events           []backupEvent
+	PendingLocal, PendingCloud *pendingCopy
+	Local, Cloud               string
+	LocalAt, CloudAt           int64
+	Files                      []string
+	Events                     []backupEvent
 }
 
 var backupReport = struct {
@@ -1136,17 +1177,58 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 			s.Events = s.Events[:60]
 		}
 	}
+	saveIndex := func() bool {
+		data, _ := json.Marshal(s)
+		if atomicAt(folder, index, data) != nil {
+			publishBackup("无法保存备份索引，请检查空间", s.Events, true)
+			return false
+		}
+		changed = false
+		return true
+	}
+	// Record intent before writing a file. Resume even if the live vault changed.
+	if p := s.PendingLocal; p != nil {
+		if !isDailyName(p.Name) {
+			publishBackup("备份索引异常", s.Events, true)
+			return
+		}
+		b, err := os.ReadFile(filepath.Join(folder, p.Name))
+		if err == nil && tag(b) == p.Digest {
+			s.Files = append([]string{p.Name}, s.Files...)
+			s.Local, s.LocalAt = p.Digest, p.At
+			add("已核对未完成的本地备份 · " + p.Name)
+		} else if err == nil {
+			// Leave the invalid file untouched, but do not let it block all future backups.
+			add("未完成的本地备份校验失败，已保留供核查 · " + p.Name)
+		} else if !os.IsNotExist(err) {
+			publishBackup("待确认的本地备份无法读取", s.Events, true)
+			return
+		}
+		s.PendingLocal = nil
+		changed = true
+	}
 	const day = 86400000
 	localOK := false
-	if len(s.Files) > 0 && s.Local == digest {
+	// Check the last successful snapshot even if the live vault has changed.
+	if len(s.Files) > 0 {
 		name := s.Files[0]
 		if isDailyName(name) {
 			b, err := os.ReadFile(filepath.Join(folder, name))
-			localOK = err == nil && bytes.Equal(b, vault)
+			localOK = err == nil && tag(b) == s.Local
+			if os.IsNotExist(err) {
+				s.Files = s.Files[1:]
+			}
 		}
 	}
-	if !localOK && (s.Local == digest || stamp-s.LocalAt >= day || s.LocalAt == 0) {
+	if !localOK && s.Local != "" {
+		add("最近本地备份缺失或校验失败，正在补写当前密码库")
+	}
+	if !localOK || (s.Local != digest && (stamp-s.LocalAt >= day || s.LocalAt == 0)) {
 		name := "vault-" + now.UTC().Format("20060102-150405") + "-" + random()[:12] + ".json"
+		s.PendingLocal = &pendingCopy{name, digest, stamp}
+		if !saveIndex() {
+			return
+		}
 		dst := filepath.Join(folder, name)
 		if atomicAt(folder, name, vault) != nil {
 			publishBackup("本地备份失败，请检查权限与剩余空间", s.Events, true)
@@ -1158,29 +1240,67 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 			return
 		}
 		s.Files = append([]string{name}, s.Files...)
+		s.PendingLocal = nil
 		s.Local = digest
 		s.LocalAt = stamp
 		add("本地校验通过 · " + name)
 	}
 	summary := "本地自动备份已开启 · 仅保留最近 30 份"
 	failed := false
+	cloudDue := func() bool { return s.Cloud != digest && (stamp-s.CloudAt >= day || s.CloudAt == 0) }
 	if cloud {
 		summary = "本地与坚果云自动备份已开启"
-		if s.Cloud != digest && (stamp-s.CloudAt >= day || s.CloudAt == 0) {
+		if s.PendingCloud != nil || cloudDue() {
 			var cred struct{ Account, Secret string }
 			b, err := os.ReadFile(credentialFile)
 			if err != nil || json.Unmarshal(b, &cred) != nil || strings.TrimSpace(cred.Account) == "" || strings.Contains(cred.Account, ":") || strings.TrimSpace(cred.Secret) == "" {
 				failed = true
 				summary = "坚果云凭据缺失或无效，请检查挂载"
 			} else {
-				name, stage, code := uploadBackup(context.Background(), vault, cred.Account, cred.Secret)
+				stage, code := "GET", 0
+				var name string
+				if p := s.PendingCloud; p != nil {
+					var matches bool
+					matches, code = checkRemote(p, cred.Account, cred.Secret)
+					switch {
+					case matches:
+						s.Cloud, s.CloudAt = p.Digest, p.At
+						add("已核对未完成的云备份 · " + p.Name)
+					case code == http.StatusNotFound:
+						// Reuse the conditional PUT target in case the GET was stale.
+						if p.Digest == digest {
+							name = p.Name
+						}
+						code = 0
+					case code == 0:
+						add("云端同名文件内容不同，已保留原文件 · " + p.Name)
+					}
+					if code == 0 {
+						s.PendingCloud = nil
+						changed = true
+					}
+				}
+				if code == 0 && cloudDue() {
+					if name == "" {
+						name = cloudName()
+					}
+					s.PendingCloud = &pendingCopy{name, digest, stamp}
+					if !saveIndex() {
+						return
+					}
+					_, stage, code = putBackup(context.Background(), vault, cred.Account, cred.Secret, name)
+					if code == 0 {
+						s.Cloud, s.CloudAt = digest, stamp
+						add("坚果云已接收 · " + name)
+					}
+					// A rejected PUT or missing response is reconciled by GET on the next check.
+					if code == 0 || stage == "MKCOL" {
+						s.PendingCloud = nil
+					}
+				}
 				if code != 0 {
 					failed = true
 					summary = fmt.Sprintf("坚果云 %s 失败（%d），15 分钟后重试", stage, code)
-				} else {
-					s.Cloud = digest
-					s.CloudAt = stamp
-					add("坚果云已接收 · " + name)
 				}
 			}
 			if failed {
@@ -1203,12 +1323,8 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 		s.Files = s.Files[:len(s.Files)-1]
 		changed = true
 	}
-	if changed {
-		data, _ := json.Marshal(s)
-		if atomicAt(folder, index, data) != nil {
-			publishBackup("无法保存备份索引，请检查空间", s.Events, true)
-			return
-		}
+	if changed && !saveIndex() {
+		return
 	}
 	publishBackup(summary, s.Events, failed)
 }

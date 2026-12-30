@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 const magic = "MIMAJI-RECOVERY-1\n"
@@ -106,7 +107,14 @@ func backup(dir, file, pass string) {
 		if sha256.Sum256(data) != h {
 			panic("source changed")
 		}
-		w, e := z.CreateHeader(&zip.FileHeader{Name: n, Method: zip.Store})
+		header := &zip.FileHeader{Name: n, Method: zip.Store}
+		if strings.HasPrefix(n, "inbox-") {
+			// The NAS uses mtime when the sender supplied no usable date.
+			st, err := os.Stat(filepath.Join(dir, n))
+			check(err)
+			header.Modified = st.ModTime().UTC()
+		}
+		w, e := z.CreateHeader(header)
 		check(e)
 		_, e = w.Write(data)
 		check(e)
@@ -183,7 +191,12 @@ func restore(file, dir, pass string, verify bool) {
 		data, e := io.ReadAll(r)
 		r.Close()
 		check(e)
-		writeNew(filepath.Join(dir, f.Name), data)
+		target := filepath.Join(dir, f.Name)
+		writeNew(target, data)
+		// Legacy archives have no ZIP date. Keep their previous fallback.
+		if strings.HasPrefix(f.Name, "inbox-") && f.ModifiedDate != 0 {
+			check(os.Chtimes(target, f.Modified, f.Modified))
+		}
 	}
 	inventory(dir)
 }

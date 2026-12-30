@@ -49,6 +49,9 @@ const privacyButton = () =>
 const recent = new Map();
 const mark = `<img class="mark" src="logo.svg" alt="">`;
 const label = (r) => r.platform || r.name || '未命名';
+const recordTitle = r => isHidden()
+  ? (r.platform && r.platform!==r.user && !r.platform.includes('@') ? r.platform : r.kind || '账号')
+  : label(r);
 const sub = (r) => (r.name && r.platform !== r.name ? r.name : r.user || r.group || r.kind);
 const date = (t) =>
   t ? new Date(t).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
@@ -213,7 +216,7 @@ async function request(path = 'vault', method = 'GET', body, headers = {}) {
           401: '设备未连接或授权已过期',
           403: '连接被拒绝',
           412: '另一台设备已修改密码库',
-          413: '密码库超过 16 MB',
+          413: '超过服务器上传限制，请检查 NAS 和代理设置',
           429: '尝试次数过多，请一分钟后重试',
           500: '无法读取或保存，请检查数据目录与备份',
         }[res.status] || '请求失败，请稍后重试',
@@ -346,8 +349,22 @@ function lock() {
   } else if (isDemo) boot();
   else if(offline){offline=false;if(Device.read())cacheGate();else boot()}else gate('unlock');
 }
-async function upload(box, expected) {
-  return request('vault', 'PUT', JSON.stringify(box), { 'If-Match': expected });
+async function upload(box, expected, token) {
+  try {
+    const res = await request('vault', 'PUT', JSON.stringify(box), { 'If-Match': expected });
+    if (!res.headers.get('ETag')) throw Error('服务器未返回版本号');
+    return res;
+  } catch (error) {
+    if (token !== epoch || (error.status && error.status < 500)) throw error;
+    // A timeout does not tell us whether the server committed the write.
+    try {
+      const check = await request('vault');
+      const saved = await check.json();
+      if (check.headers.get('ETag') && saved.format === box.format &&
+          saved.ct === box.ct && saved.salt === box.salt && saved.iv === box.iv) return check;
+    } catch {}
+    throw error;
+  }
 }
 async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
   if(offline||recipient)return toast('当前仅可查看，请连接 NAS 后编辑');
@@ -357,7 +374,7 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
     const box = await seal(d, newKey, newSalt);
     if (epoch !== token) return;
     try {
-      const r = await upload(box, t);
+      const r = await upload(box, t, token);
       if (epoch !== token) return;
       etag = r.headers.get('ETag');
       if(newSalt!==salt)Device.forget();
@@ -368,13 +385,14 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
     } catch (e) {
       if (epoch !== token) return;
       failed = box;
-      sync = '未保存';
+      const uncertain = !e.status || e.status >= 500;
+      sync = uncertain ? '待确认' : '未保存';
       statusBar();
       modal(
-        '修改未写入 NAS',
+        uncertain ? '保存结果待确认' : '修改未写入 NAS',
         info(e.message) +
           info(
-            '你的编辑没有覆盖服务器版本。请先下载本次修改的加密副本，再重新加载密码库。副本使用本次设置的主密码。',
+            '请先下载本次修改的加密副本，再重新加载密码库。副本使用本次设置的主密码。',
           ) +
           action('rescue', '下载未保存的加密副本', 'secondary wide', 'Download'),
         action('reload', '重新加载', 'primary'),

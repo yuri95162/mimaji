@@ -135,7 +135,7 @@ function drawList() {
       : list
           .map(
             (d) =>
-              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(label(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
+              `<button class="record ${d.uid === selected ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(recordTitle(d))}</strong><small class="clip">${esc(isHidden() ? '••••••••' : sub(d))}</small></span>${d.fav ? '<i class="star">' + I('Star', 14) + '</i>' : ''}${mode === 'otp' && !isHidden() ? '<b data-code="' + d.uid + '"></b>' : ''}</button>`,
           )
           .join('') ||
         (mobile.matches
@@ -192,7 +192,7 @@ function detail() {
     { active: '可用', used: '已用', off: '停用' }[d.state],
   ].filter(Boolean);
   scroll.innerHTML = `<div class="detailwrap">
- <div class="hero">${tile(d)}<h2>${esc(label(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
+ <div class="hero">${tile(d)}<h2>${esc(recordTitle(d))}</h2>${!isHidden() && d.name && d.platform !== d.name ? '<p>' + esc(d.name) + '</p>' : ''}<div class="tags">${tags.map((t, i) => '<span>' + (d.group && !i ? I('Folder', 13) : I('Tag', 12)) + esc(t) + '</span>').join('')}</div></div>
  ${creds ? '<div class="card">' + creds + '</div>' : ''}
  ${d.totp ? `<div class="card"><div class="field otp"><div class="grow"><small>动态验证码</small><b ${isHidden() ? '' : 'data-code="' + d.uid + '"'}>${isHidden() ? '••• •••' : '—'}</b></div><i class="ring"></i>${btn('code', 'Copy', '复制验证码')}</div></div>` : ''}
  ${extras ? '<div class="card">' + extras + '</div>' : ''}
@@ -317,7 +317,7 @@ function importFile() {
         invalid = list.filter((d) => d.totp && issues(d, []).includes('验证码密钥无效')).length;
       const byID = new Map(db.rows.map((r) => [r.uid, r]));
       const diffs = obj.rows.filter(
-        (r) => ids.has(r.uid) && JSON.stringify(byID.get(r.uid)) !== JSON.stringify(r),
+        (r) => ids.has(r.uid) && recordFingerprint(byID.get(r.uid)) !== recordFingerprint(r),
       );
       resolveImportGroups([...list,...diffs]);
       modal(
@@ -338,7 +338,8 @@ function importFile() {
         () =>
           commit(
             {
-              ...($('#prefs')?.checked ? obj : db),
+              ...db,
+              ...($('#prefs')?.checked ? {timeout: obj.timeout, privacy: obj.privacy} : {}),
               rows: [
                 ...db.rows,
                 ...list,

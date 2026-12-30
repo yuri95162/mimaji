@@ -359,7 +359,7 @@ function importFile() {
         invalid = list.filter((d) => d.totp && issues(d, []).includes('验证码密钥无效')).length;
       const byID = new Map(db.rows.map((r) => [r.uid, r]));
       const diffs = obj.rows.filter(
-        (r) => ids.has(r.uid) && JSON.stringify(byID.get(r.uid)) !== JSON.stringify(r),
+        (r) => ids.has(r.uid) && recordFingerprint(byID.get(r.uid)) !== recordFingerprint(r),
       );
       resolveImportGroups([...list,...diffs]);
       modal(
@@ -380,7 +380,8 @@ function importFile() {
         () =>
           commit(
             {
-              ...($('#prefs')?.checked ? obj : db),
+              ...db,
+              ...($('#prefs')?.checked ? {timeout: obj.timeout, privacy: obj.privacy} : {}),
               rows: [
                 ...db.rows,
                 ...list,

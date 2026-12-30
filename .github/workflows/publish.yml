@@ -33,7 +33,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")"
 
       - name: 检查会话、并发写入、重启与快照保留
-        run: go test -race -count=2 main.go main_test.go
+        run: |
+          go test -race -count=2 main.go main_test.go
+          go test recovery.go recovery_test.go
+          node review.test.mjs
+          node inbox.test.mjs
 
       - name: 检查版本和标签
         shell: bash

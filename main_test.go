@@ -662,3 +662,158 @@ func TestSevenDayMailAndBatch(t *testing.T) {
 		t.Fatal("leftover files")
 	}
 }
+
+func TestRepairDailyBackupAfterEdit(t *testing.T) {
+	for _, fault := range []string{"missing", "corrupt"} {
+		t.Run(fault, func(t *testing.T) {
+			testSession(t)
+			defer publishBackup("off", nil, false)
+			dest := t.TempDir()
+			now := time.Now()
+			if err := atomic("vault.json", sampleBox(1)); err != nil {
+				t.Fatal(err)
+			}
+			dailyCheck(dest, false, "", now)
+			files, err := filepath.Glob(filepath.Join(dest, "vault-*.json"))
+			if err != nil || len(files) != 1 {
+				t.Fatal(files, err)
+			}
+			if fault == "missing" {
+				err = os.Remove(files[0])
+			} else {
+				err = os.WriteFile(files[0], []byte("broken"), 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := sampleBox(2)
+			if err := atomic("vault.json", next); err != nil {
+				t.Fatal(err)
+			}
+			dailyCheck(dest, false, "", now.Add(time.Hour))
+			var state dailyState
+			raw, err := os.ReadFile(filepath.Join(dest, "schedule.json"))
+			if err != nil || json.Unmarshal(raw, &state) != nil || len(state.Files) == 0 || backupReport.status.Failed {
+				t.Fatal("repair failed", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dest, state.Files[0]))
+			if err != nil || !bytes.Equal(got, next) || state.Local != tag(next) {
+				t.Fatal("latest copy does not match current vault")
+			}
+		})
+	}
+}
+
+func TestResumeDailyCopy(t *testing.T) {
+	testSession(t)
+	defer publishBackup("off", nil, false)
+	folder := t.TempDir()
+	now := time.Now()
+	b := sampleBox(7)
+	name := "vault-20250101-010203-abcdefghijkl.json"
+	state := dailyState{PendingLocal: &pendingCopy{name, tag(b), now.UnixMilli()}}
+	raw, _ := json.Marshal(state)
+	for file, data := range map[string][]byte{name: b, "schedule.json": raw, "dav.json": []byte(`{"Account":"fixture","Secret":"synthetic"}`)} {
+		if err := atomicAt(folder, file, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := atomic("vault.json", b); err != nil {
+		t.Fatal(err)
+	}
+	old := backupHTTP.Transport
+	defer func() { backupHTTP.Transport = old }()
+	puts, gets := 0, 0
+	var path string
+	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.Method {
+		case "PUT":
+			puts++
+			path = r.URL.Path
+			return nil, io.ErrUnexpectedEOF
+		case "GET":
+			gets++
+			if path != r.URL.Path {
+				t.Fatal("wrong pending backup")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(b))}, nil
+		}
+		return &http.Response{StatusCode: 201, Body: http.NoBody}, nil
+	})
+	cred := filepath.Join(folder, "dav.json")
+	dailyCheck(folder, true, cred, now)
+	if !backupReport.status.Failed {
+		t.Fatal("expected ambiguous PUT")
+	}
+	dailyCheck(folder, true, cred, now.Add(15*time.Minute))
+	files, _ := filepath.Glob(filepath.Join(folder, "vault-*.json"))
+	data, err := os.ReadFile(filepath.Join(folder, "schedule.json"))
+	var result dailyState
+	if err != nil || json.Unmarshal(data, &result) != nil || result.PendingCloud != nil || result.PendingLocal != nil || result.Cloud != tag(b) || len(files) != 1 || len(result.Files) != 1 || result.Files[0] != name || puts != 1 || gets != 1 || backupReport.status.Failed {
+		t.Fatalf("resume: %s puts=%d gets=%d", data, puts, gets)
+	}
+}
+
+// On a stale 404 the retry must target the same object and retain If-None-Match.
+// A 412 alone is not sufficient evidence of success.
+func TestDailyDelayedRemoteVisibility(t *testing.T) {
+	testSession(t)
+	defer publishBackup("off", nil, false)
+	folder := t.TempDir()
+	now := time.Now()
+	b := sampleBox(8)
+	name := "Mimaji-20250101-010203-abcdefghij.json"
+	state := dailyState{PendingCloud: &pendingCopy{name, tag(b), now.UnixMilli()}}
+	raw, _ := json.Marshal(state)
+	if err := atomic("vault.json", b); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicAt(folder, "schedule.json", raw); err != nil {
+		t.Fatal(err)
+	}
+	cred := filepath.Join(t.TempDir(), "dav.json")
+	if err := os.WriteFile(cred, []byte(`{"Account":"fixture","Secret":"synthetic"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := backupHTTP.Transport
+	defer func() { backupHTTP.Transport = old }()
+	gets, puts := 0, 0
+	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		res := &http.Response{StatusCode: 405, Body: http.NoBody}
+		if r.Method == "MKCOL" {
+			return res, nil
+		}
+		if r.URL.String() != davFolder+name {
+			t.Fatal("changed pending destination")
+		}
+		switch r.Method {
+		case "GET":
+			gets++
+			switch gets {
+			case 1:
+				res.StatusCode = 503
+			case 2:
+				res.StatusCode = 404
+			default:
+				res.StatusCode = 200
+				res.Body = io.NopCloser(bytes.NewReader(b))
+			}
+		case "PUT":
+			puts++
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Fatal("unconditional upload")
+			}
+			res.StatusCode = 412
+		}
+		return res, nil
+	})
+	for i := 0; i < 3; i++ {
+		dailyCheck(folder, true, cred, now.Add(time.Duration(i)*15*time.Minute))
+		if backupReport.status.Failed != (i < 2) {
+			t.Fatalf("unexpected state at step %d: %+v", i, backupReport.status)
+		}
+	}
+	if puts != 1 || gets != 3 {
+		t.Fatalf("gets=%d puts=%d", gets, puts)
+	}
+}

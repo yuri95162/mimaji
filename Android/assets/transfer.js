@@ -1,3 +1,9 @@
+function recordFingerprint(row) {
+  return JSON.stringify(row, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]))
+      : value);
+}
 function importCSV() {
   modal(
     '导入 CSV',
@@ -38,11 +44,11 @@ function importCSV() {
           Object.keys(names).find((k) => names[k].includes(s.trim().toLowerCase())),
         );
       need(keys.includes('pass') || keys.includes('user'), '未找到账号或密码列，请检查第一行表头');
-      const list = [],
+      const candidates = [],
         bad = [],
         invalid = [];
       const sig = (r) =>
-        JSON.stringify([
+        recordFingerprint([
           r.platform,
           r.name,
           r.user,
@@ -54,7 +60,7 @@ function importCSV() {
           r.group,
           r.tags,
         ]);
-      let known = new Set(db.rows.map(sig)),
+      let known = new Set(db.rows.filter(r => !r.trash).map(sig)),
         duplicates = 0;
       lines.forEach((cells, i) => {
         if (cells.length !== keys.length) {
@@ -83,17 +89,18 @@ function importCSV() {
           } catch {
             invalid.push(i + 2);
           }
-        if (known.has(sig(r))) {
-          duplicates++;
-          return;
-        }
-        known.add(sig(r));
         r.changed = now();
-        list.push(r);
+        candidates.push(r);
       });
       need(!bad.length, '以下行列数不一致，请修正后重试。行号 ' + bad.slice(0, 12).join('、'));
       need(!invalid.length, '以下行的 TOTP 无效，请修正后重试。行号 ' + invalid.slice(0, 12).join('、'));
-      resolveImportGroups(list);
+      resolveImportGroups(candidates);
+      const list = candidates.filter(r => {
+        const key=sig(r);
+        if(known.has(key)){duplicates++;return false;}
+        known.add(key);
+        return true;
+      });
       modal(
         '确认导入',
         info(
@@ -147,7 +154,7 @@ function batchDialog() {
       rows
         .map(
           (r) =>
-            `<label class="check"><input type="checkbox" data-batch="${r.uid}"><span class="clip">${esc(label(r))} · ${esc(isHidden() ? '••••' : sub(r))}</span></label>`,
+            `<label class="check"><input type="checkbox" data-batch="${r.uid}"><span class="clip">${esc(recordTitle(r))} · ${esc(isHidden() ? '••••' : sub(r))}</span></label>`,
         )
         .join(''),
     mode === 'trash'
@@ -241,16 +248,13 @@ function holdEditor() {
     'pass',
     'note',
   ])
-    r[k] = val(k);
+    r[k] = editorValue(k);
   const choice=val('groupChoice');
   r.group=choice==='__new_group__'?val('newGroup').trim():choice.slice(6);
   r.icon = val('brandId');
+  r.linkCleared = !r.link && !!(editorSource.d.link || r.linkCleared || $('#link').dataset.edited);
   if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
-  r.fields = $$('.custom').map((n) => ({
-    name: n.querySelector('input').value,
-    value: n.querySelector('textarea').value,
-    secret: n.querySelector('[type=checkbox]').checked,
-  }));
+  r.fields = $$('.custom').map(n=>readField(n,false));
   draftBox = seal({ r, isNew: editorSource.isNew, etag }, key, salt).catch(() => null);
 }
 async function resumeEditor(held, k, version) {

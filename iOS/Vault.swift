@@ -76,6 +76,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  @Published var snapshot:Snapshot?
  @Published var data:Row?
  private var key=Data()
+ var activeBackups=Set<String>()
  private var generation=0
  private let session=URLSession(configuration:.default,delegate:NoRedirect(),delegateQueue:nil)
  var manage=false
@@ -253,8 +254,22 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   let input=source,k=newKey ?? key
   let box=try await Task.detached{try input.encrypt(obj,k)}.value
   guard g==generation else{throw Issue("已锁定，请核对保存结果")}
-  let (_,h)=try await send("/api/vault",body:JSONEncoder().encode(box),tag:base)
-  guard g==generation,let tag=h.value(forHTTPHeaderField:"ETag") else{throw Issue("请重新连接并核对保存结果")}
+  let payload=try JSONEncoder().encode(box)
+  let tag:String
+  do{
+   let (_,h)=try await send("/api/vault",body:payload,tag:base)
+   guard let value=h.value(forHTTPHeaderField:"ETag"),!value.isEmpty else{throw URLError(.badServerResponse)}
+   tag=value
+  }catch is URLError{
+   // Never retry a write blindly. Compare the exact envelope sent to the NAS.
+   guard !Task.isCancelled,g==generation,host==old.host,
+     let (bytes,h)=try? await send("/api/vault"),bytes==payload,
+     let value=h.value(forHTTPHeaderField:"ETag"),!value.isEmpty else{
+    throw Issue("保存结果未确认，请重新同步并核对")
+   }
+   tag=value
+  }
+  guard g==generation,host==old.host,snapshot?.tag==base else{throw Issue("请重新连接并核对保存结果")}
   if let k=newKey{Quick.forget();key=k}
   snapshot=Snapshot(host:host,tag:tag,box:box,date:Date())
   data=obj;lastSync=Date();event("已保存更改");message="已保存";cache()

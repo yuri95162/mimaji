@@ -17,7 +17,10 @@ export function extractCode(m){
       const before=prefix.match(/(?:^|[^\da-z./-])([a-z0-9]{4,8})\s*(?:is (?:your|the)|是您的|为您的|是你的|为你的)\s*$/i)
       for(const raw of [after?.[1],before?.[1]]){
         const code=raw?.replace(/[ -]/g,'')
-        if(!code||!/\d/.test(code)||/^(?:19|20)\d{2}(?:[01]\d[0-3]\d)?$/.test(code))continue
+        if(!code||!/\d/.test(code)||/^(?:19|20)\d{2}[01]\d[0-3]\d$/.test(code))continue
+        // Accept a year-like PIN only with explicit wording or a label separator.
+        if(/^(?:19|20)\d{2}$/.test(code) && raw===after?.[1] &&
+           !/^\s*(?:[:：]|is\b|为|是)/i.test(tail))continue
         if(/[a-z]/i.test(code)&&(!/^[A-Z0-9]{6,8}$/.test(code)||!/[A-Z]/.test(code)))continue
         if(raw===after?.[1] && /^\s*(?:分钟|秒|小时|年|月|日|minutes?|seconds?|\d)/i.test(tail.slice(after[0].length)))continue
         return code

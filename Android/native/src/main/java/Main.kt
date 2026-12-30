@@ -337,10 +337,21 @@ open class Main:ComponentActivity(){
   try{
   val source=box!!;val k=key!!
   val next=withContext(Dispatchers.Default){seal(data,source,k)}
-  val r=try{request("/api/vault",next.toString(),base)}catch(e:Exception){
+  val payload=next.toString()
+  val id=epoch
+  val r=try{
+   request("/api/vault",payload,base).also{
+    if(it.tag.isNullOrEmpty())throw java.io.IOException("Missing ETag")
+   }
+  }catch(e:IllegalStateException){
    if(editing!=null && e.message?.startsWith("其他设备已修改")==true)editConflict=true
    throw e
+  }catch(e:java.io.IOException){
+   if(id!=epoch)throw e
+   val latest=try{request("/api/vault")}catch(_:java.io.IOException){null}
+   checkNotNull(latest?.takeIf{it.body==payload&&!it.tag.isNullOrEmpty()}){"保存结果未确认，请同步后核对"}
   }
+  check(id==epoch&&tag==base){"请重新同步并核对保存结果"}
   tag=r.tag?:error("请重新同步");box=next;db=data;done()
   event("已保存更改")
   message=if(device.cache(next.toString()))"已保存" else "服务器已保存，本机离线副本未更新"
@@ -556,17 +567,22 @@ open class Main:ComponentActivity(){
   val tabs=listOf("密码","验证码","生成器","设置")
   var page by remember{mutableStateOf("")}
   var seedId by remember{mutableStateOf("")}
-  var purge by remember{mutableStateOf(false)}
-  if(purge)AlertDialog(onDismissRequest={purge=false},title={Text("清空回收站？")},text={Text("将永久删除回收站全部记录，历史备份可能仍保留副本。")},confirmButton={
+  var purge by remember{mutableStateOf<String?>(null)}
+  if(purge!=null)AlertDialog(onDismissRequest={purge=null},title={Text("清空回收站？")},text={Text("将永久删除回收站全部记录，历史备份可能仍保留副本。")},confirmButton={
    TextButton(enabled=!busy&&!readOnly,onClick={
-    purge=false
+    val confirmed=purge
+    purge=null
+    if(confirmed!=tag){
+     message="密码库已变化，请重新核对回收站"
+     return@TextButton
+    }
     updateVault({obj->
      val kept=JSONArray()
      obj.rows().filter{it.optLong("trash")==0L}.forEach{kept.put(it)}
      obj.put("rows",kept)
     }){filter="全部"}
    }){Text("永久删除",color=MaterialTheme.colorScheme.error)}
-  },dismissButton={TextButton(onClick={purge=false}){Text("取消")}})
+  },dismissButton={TextButton(onClick={purge=null}){Text("取消")}})
   if(promptDraft)AlertDialog(onDismissRequest={},title={Text("恢复未保存的编辑？")},confirmButton={
    TextButton(onClick={
     promptDraft=false
@@ -687,7 +703,7 @@ open class Main:ComponentActivity(){
          TextButton(enabled=!readOnly&&!busy,onClick={save(JSONObject(r.toString()).put("trash",0))}){Text("恢复")}
         }}
        }
-       if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
+       if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=tag}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
       }
      }
      page=="批量整理"->Organizer(all,groups,seedId){filter="全部";query="";page=""}
@@ -720,7 +736,7 @@ open class Main:ComponentActivity(){
       }
       if(tab==0)Row(Modifier.fillMaxWidth().padding(start=4.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
        Text((if(filter=="回收站")"回收站" else "密码记录")+"  "+filtered.size,Modifier.weight(1f),color=subdued,fontSize=14.sp,fontWeight=FontWeight.Medium)
-       if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=true}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
+       if(filter=="回收站")TextButton(enabled=!busy&&!readOnly&&filtered.isNotEmpty()&&query.isBlank(),onClick={purge=tag}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}
       }
       if(tab==1&&emailMode)MailButton("",all.filter{it.optLong("trash")==0L}.map{mailbox(it)}.filter{it.isNotBlank()}.distinct().sorted())
       else LazyColumn(state=listState,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(bottom=if(naming)40.dp else 14.dp)){

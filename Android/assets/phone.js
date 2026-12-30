@@ -116,7 +116,7 @@ function phoneRecord(d) {
       '"><i class="pickDot"></i>' +
       tile(d) +
       '<span class="grow"><strong class="clip">' +
-      esc(label(d)) +
+      esc(recordTitle(d)) +
       '</strong><small class="clip">' +
       esc(isHidden() ? '••••••••' : sub(d)) +
       '</small></span></button>'
@@ -135,7 +135,7 @@ function phoneRecord(d) {
     ? ''
     : `<div class="swipeActions" inert>${btn('rowstar', 'Star', d.fav ? '取消收藏' : '收藏', '', d.uid, d.fav ? '取消' : '收藏') + btn('rowedit', 'Pencil', '编辑', '', d.uid, '编辑') + btn('rowtrash', 'Trash2', '回收站', '', d.uid, '删除')}</div>`;
   return `<div class="swipeRow">${actions}<div class="swipeFace">
- <button class="record ${selected === d.uid ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><span class="rname"><strong class="clip">${esc(label(d))}</strong>${star}</span><small class="clip">${esc(isHidden() ? '••••••••' : txt)}</small></span>
+ <button class="record ${selected === d.uid ? 'selected' : ''}" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><span class="rname"><strong class="clip">${esc(recordTitle(d))}</strong>${star}</span><small class="clip">${esc(isHidden() ? '••••••••' : txt)}</small></span>
  ${isCode ? '<span class="otp inlinecode"><b ' + (isHidden() ? '' : 'data-code="' + d.uid + '"') + '>' + (isHidden() ? '••• •••' : '—') + '</b><i class="ring"></i></span>' : ''}</button>
  ${right}</div></div>`;
 }
@@ -168,7 +168,7 @@ async function rowAction(a, id) {
     );
   if (a === 'quick') {
     return modal(
-      label(r),
+      recordTitle(r),
       (r.user ? option('fastuser', '复制账号', 'UserRound', id) : '') +
         (r.pass ? option('fastpass', '复制密码', 'Copy', id) : '') +
         (r.totp ? option('fastcode', '复制验证码', 'Timer', id) : '') +
@@ -186,7 +186,7 @@ async function rowAction(a, id) {
   if (a === 'rowtrash')
     return modal(
       '移至回收站？',
-      info(label(r) + ' 可在回收站恢复。'),
+      info(recordTitle(r) + ' 可在回收站恢复。'),
       action('close', '取消', 'secondary') + action('ok', '移至回收站', 'primary red'),
       () =>
         commit(

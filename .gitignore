@@ -31,6 +31,7 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/publish.yml
+!/.github/workflows/regression.yml
 !/compose.ghcr.yaml
 !/GHCR.md
 !/.github/workflows/ios.yml

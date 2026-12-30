@@ -150,8 +150,8 @@ function panelContent(id, items) {
       const tags = issues(d, []);
       if (dup.get(d.pass) > 1) tags.unshift('密码重复');
       const why = id === 'risk' ? tags.join(' · ') : date(d.trash) + ' 删除';
-      return `<div class="panelLine"><button class="panelDetail" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(label(d))}</strong><small class="clip">${esc(why)}</small></span></button>
-   ${id === 'risk' ? btn('rowedit', 'Pencil', '编辑' + label(d), 'ib', d.uid) : action('restoreRow', '恢复', 'quiet', '', d.uid)}</div>`;
+      return `<div class="panelLine"><button class="panelDetail" data-a="item" data-v="${d.uid}">${tile(d)}<span class="grow"><strong class="clip">${esc(recordTitle(d))}</strong><small class="clip">${esc(why)}</small></span></button>
+   ${id === 'risk' ? btn('rowedit', 'Pencil', '编辑' + recordTitle(d), 'ib', d.uid) : action('restoreRow', '恢复', 'quiet', '', d.uid)}</div>`;
     })
     .join('');
 }

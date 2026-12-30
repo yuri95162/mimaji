@@ -22,7 +22,7 @@ for (const root of ['public','Android/assets']) {
 console.log('PASS draft history and reserved import groups')
 
 const source=readFileSync('public/transfer.js','utf8')
-const plan=vm.runInNewContext(source.slice(source.indexOf('function reviewPlan('))+';reviewPlan',{recordTitle:x=>x.platform,sub:x=>x.user})
+const plan=vm.runInNewContext(source+';reviewPlan',{recordTitle:x=>x.platform,sub:x=>x.user})
 const original={uid:'a',platform:'sample',user:'demo',pass:'sample',history:[],group:'Dev',refs:[{name:'name',value:'value'}]}
 const changed=(uid,extra)=>({...original,uid,...extra})
 const actions=plan([original,changed('b',{changed:2}),changed('c',{history:[{value:'old'}]}),changed('d',{group:' dev '}),
@@ -31,3 +31,95 @@ assert.equal(actions.length,2)
 assert.equal(actions[0].id,'b')
 assert.equal(actions[1].to,'Dev')
 console.log('PASS duplicate and group preview')
+
+// Exercise the actual dialog callbacks with synthetic files and no network.
+for (const root of ['public', 'Android/assets']) {
+  const read = name => readFileSync(root+'/'+name+'.js','utf8')
+  const core = read('core')
+  const views = read('views')
+  const start = views.indexOf('function importFile()')
+  let submit, output, preview, restorePrefs, backup
+  const context = {
+    epoch:1, types:['a'], uid:()=> 'new', now:()=>1,
+    input:()=>'', val:()=>'', action:()=>'', info:s=>s,
+    need:(ok,msg)=>assert.ok(ok,msg),
+    modal(title,body,buttons,cb){preview=body;submit=cb},
+    $:id=>({checked:id==='#prefs' && restorePrefs,
+      files:[{size:40,text:async()=>'platform,user,password\nDemo,A,B\nDemo,A,B'}]}),
+    parseBackup:async()=>backup, commit:d=>{output=d}
+  }
+  vm.runInNewContext([
+    core.slice(core.indexOf('function empty()'),core.indexOf('function normalize(')),
+    read('transfer'),views.slice(start,views.indexOf('\n}',start)+2)
+  ].join('\n'),context)
+  for (restorePrefs of [true,false]) {
+    for (const extra of [{},{mailGrant:'b'.repeat(64)}]) {
+      context.db={rows:[],mailGrant:'a'.repeat(64),timeout:5,privacy:false}
+      backup={rows:[{uid:'fixture'}],timeout:10,privacy:true,...extra}
+      output=null
+      context.importFile()
+      await submit()
+      await submit()
+      assert.equal(output.mailGrant,context.db.mailGrant)
+      assert.equal(output.timeout,restorePrefs?10:5)
+      assert.equal(output.privacy,restorePrefs)
+      assert.equal(output.rows.length,1)
+    }
+  }
+  context.db={rows:[{uid:'one',refs:[{name:'A',value:'1'},{name:'B',value:'2'}]}]}
+  backup={rows:[{uid:'one',refs:[{value:'1',name:'A'},{value:'2',name:'B'}]}]}
+  context.importFile()
+  await submit()
+  assert.ok(!preview.includes('id="diffs"'))
+  backup.rows[0].refs.reverse()
+  context.importFile()
+  await submit()
+  assert.ok(preview.includes('id="diffs"'))
+  context.prompt=()=> 'Moved'
+  context.$=()=>({files:[{size:50,text:async()=>'platform,user,password,group\nDemo,A,B,全部'}]})
+  context.db={rows:[]}
+  context.importCSV()
+  await submit()
+  await submit()
+  assert.equal(output.rows[0].group,'Moved')
+  context.db=output
+  context.importCSV()
+  await submit()
+  assert.ok(preview.includes('可新增 0 条'))
+  context.$=()=>({files:[{size:40,text:async()=>'platform,user,password\nDemo,A,B\nDemo,A,B'}]})
+  for (const trash of [0,1]) {
+    const row={...context.empty(),uid:'prior',platform:'Demo',user:'A',pass:'B',trash}
+    context.db={rows:[row]}
+    context.importCSV()
+    await submit()
+    assert.ok(preview.includes('可新增 '+trash+' 条'))
+    if (trash) {
+      await submit()
+      assert.equal(output.rows.length,2)
+      assert.equal(output.rows[0].trash,1)
+      assert.equal(output.rows[1].trash,0)
+    }
+  }
+  console.log('PASS import preferences and CSV trash handling',root)
+}
+
+
+// A legacy favorite toggle must retain fields introduced by newer clients.
+for(const root of ['public','Android/assets']){
+ const source=readFileSync(root+'/core.js','utf8')
+ const {empty,normalize}=vm.runInNewContext(source+';({empty,normalize})',{crypto,TextEncoder,TextDecoder})
+ const data={mailGrant:'f'.repeat(64),privacy:false,timeout:5,rows:[
+   {...empty(),linkCleared:true,extra:1,fields:[{name:'x',value:'y',secret:true,extra:2}]}
+ ]}
+ assert.equal(JSON.stringify(normalize(data)),JSON.stringify(data))
+ const events=readFileSync(root+'/events.js','utf8')
+ const raw='  first\r\nsecond🔵  '
+ let shown=raw.replace('\r','')
+ const value=vm.runInNewContext(events.slice(events.indexOf('function editorValue'),events.indexOf('function edit('))+';editorValue',{
+   editorSource:{d:{pass:raw},initial:new Map([['pass',shown]])},val:()=>shown
+ })
+ assert.equal(value('pass'),raw)
+ shown='replacement'
+ assert.equal(value('pass'),shown)
+ console.log('PASS extension fields and multiline editor',root)
+}

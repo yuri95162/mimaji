@@ -1,9 +1,32 @@
+const originalFields=new WeakMap();
 let customIndex = 0,
   editorSource = null,
   draftBox = null;
+function bindField(node,field){
+  const area=node.querySelector('textarea');
+  area.value=field.value;
+  originalFields.set(node,{field,initial:area.value,name:node.querySelector('input').value});
+}
+function readField(node,trim=true){
+  const original=originalFields.get(node);
+  const name=node.querySelector('input').value;
+  const value=node.querySelector('textarea').value;
+  return {
+    ...original?.field,
+    name:original?.name===name ? original.field.name : trim ? name.trim() : name,
+    value:original?.initial===value ? original.field.value : value,
+    secret:node.querySelector('[type=checkbox]').checked
+  };
+}
 function custom(f = { name: '', value: '', secret: true }) {
   let n = ++customIndex;
   return `<div class="custom"><div class="row">${input('fn' + n, '字段名称', f.name)}${btn('remove', 'Trash2', '移除字段', 'ib danger')}</div><label class="input"><span>内容</span><textarea class="${f.secret ? 'obscured' : ''}" rows="2" spellcheck="false">${esc(f.value)}</textarea></label><label class="check"><input type="checkbox" ${f.secret ? 'checked' : ''}>遮挡此字段</label></div>`;
+}
+// Keep unedited values byte-for-byte, including CRLF and leading whitespace.
+function editorValue(id, trim=false){
+  const value=val(id), source=editorSource;
+  if (source.initial.get(id) === value) return source.d[id === 'rawNote' ? 'legacyRaw' : id] ?? '';
+  return trim ? value.trim() : value;
 }
 function edit(d = empty(), isNew = false) {
   if (mobile.matches && isNew && tabCode(mode) === 'home' && kindFilter && !d.platform)
@@ -19,14 +42,17 @@ function edit(d = empty(), isNew = false) {
     brandEditor(d) +
       input('platform', '名称', d.platform, '例如 Apple、家庭 NAS') +
       input('user', '账号', d.user, '邮箱、手机号或用户名') +
-      input(
+      (/[\r\n]/.test(d.pass)
+        ? '<label class="input"><span>多行密码</span><textarea id="pass" autocomplete="off" autocapitalize="off" autocorrect="off" rows="3" spellcheck="false" class="obscured"></textarea>'+
+          btn('see','Eye','显示或隐藏','ib','pass')+btn('make','WandSparkles','生成新密码')+'</label>'
+        : input(
         'pass',
         '密码',
         d.pass,
         '输入或生成密码',
         'password',
         btn('make', 'WandSparkles', '生成新密码'),
-      ) +
+      )) +
       input('link', '网站', d.link, 'https://') +
       '<div class="grid">' +
       select('groupChoice', '分组', groupChoices, d.group ? 'group:' + d.group : '') +
@@ -57,6 +83,7 @@ function edit(d = empty(), isNew = false) {
           ['active', '可用'],
           ['used', '已用'],
           ['off', '停用'],
+          ...(!['','active','used','off'].includes(d.state) ? [[d.state,d.state]] : []),
         ],
         d.state,
       ) +
@@ -82,7 +109,7 @@ function edit(d = empty(), isNew = false) {
         'expires',
         'state',
       ])
-        r[k] = val(k).trim();
+        r[k] = editorValue(k,true);
       const groupChoice = val('groupChoice');
       r.group =
         groupChoice === '__new_group__'
@@ -92,8 +119,9 @@ function edit(d = empty(), isNew = false) {
             : '';
       if (groupChoice === '__new_group__') need(r.group, '请输入新分组名称');
       r.icon = val('brandId');
-      r.note = val('note');
-      r.pass = val('pass');
+      r.note = editorValue('note');
+      r.pass = editorValue('pass');
+      r.linkCleared = !r.link && !!(base.link || d.linkCleared || $('#link').dataset.edited);
       if ($('#removeLegacy')?.checked){r.refs=[];r.legacyRaw=''}
       need(r.platform, '请填写名称');
       if (r.link && r.link !== base.link) {
@@ -108,11 +136,7 @@ function edit(d = empty(), isNew = false) {
           throw Error('动态验证码密钥格式不正确');
         }
       r.fields = $$('.custom')
-        .map((n) => ({
-          name: n.querySelector('input').value.trim(),
-          value: n.querySelector('textarea').value,
-          secret: n.querySelector('[type=checkbox]').checked,
-        }))
+        .map(n=>readField(n))
         .filter((f) => f.name || f.value);
       need(
         r.fields.every((f) => f.name && f.value),
@@ -149,8 +173,21 @@ function edit(d = empty(), isNew = false) {
       if (!mobile.matches) $('.selected')?.scrollIntoView({ block: 'nearest' });
     },
   );
-  editorSource = { d, isNew };
+  const dateField=$('#expires');
+  if(d.expires && !dateField.value){
+    dateField.type='text';
+    dateField.value=d.expires;
+  }
+  if ($('#pass').tagName === 'TEXTAREA') $('#pass').value = d.pass;
+  $('#note').value = d.note;
+  const initial=new Map();
+  for(const field of sheet.querySelectorAll('input,select,textarea')){
+    if(field.id)initial.set(field.id,field.value);
+  }
+  editorSource = { d, isNew, initial };
+  $$('.custom').forEach((n,i)=>bindField(n,d.fields[i]));
   chooseBrand();
+  $('#link').addEventListener('input', () => $('#link').dataset.edited = '1');
   $('#newGroupWrap').hidden = $('#groupChoice').value !== '__new_group__';
   sheet.querySelector('.formbody').oninput = () => (dirty = true);
   sheet.querySelector('.formbody').onchange = (e) => {
@@ -226,6 +263,10 @@ async function run(a, v, b) {
   }
   if (a === 'see') {
     let x = $('#' + v);
+    if(x.tagName==='TEXTAREA'){
+      if(!x.classList.toggle('obscured'))setTimeout(()=>x.classList.add('obscured'),30000);
+      return;
+    }
     x.type = x.type === 'password' ? 'text' : 'password';
     b.innerHTML = I(x.type === 'password' ? 'Eye' : 'EyeOff');
     if (x.type === 'text')
@@ -303,10 +344,12 @@ async function run(a, v, b) {
     case 'selectRows':
       return toggleSelect();
     case 'pickRow':
+      if(!selectedBatch)return;
       if (selectedBatch.has(v)) selectedBatch.delete(v);
       else selectedBatch.add(v);
       return updateBulk();
     case 'toggleAll': {
+      if(!selectedBatch)return;
       const els = $$('#records .record');
       selectedBatch =
         selectedBatch.size === els.length ? new Set() : new Set(els.map((n) => n.dataset.v));
@@ -518,7 +561,7 @@ async function run(a, v, b) {
     case 'trash':
       return modal(
         '移至回收站？',
-        info(label(d) + ' 可在回收站中恢复。'),
+        info(recordTitle(d) + ' 可在回收站中恢复。'),
         action('close', '取消', 'secondary') + action('ok', '移至回收站', 'primary red'),
         () => patch({ trash: now() }, '已移至回收站', () => (opened = false)),
       );
@@ -527,7 +570,7 @@ async function run(a, v, b) {
     case 'erase':
       return modal(
         '永久删除？',
-        info('将从当前密码库永久删除「' + label(d) + '」。已有历史备份仍会保留此项。'),
+        info('将从当前密码库永久删除「' + recordTitle(d) + '」。已有历史备份仍会保留此项。'),
         action('close', '取消', 'secondary') + action('ok', '永久删除', 'primary red'),
         () =>
           commit(
