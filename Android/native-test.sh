@@ -124,7 +124,7 @@ adb install --no-incremental build/outputs/apk/debug/*.apk
 for i in 0 1 2 3 detail edit gate unlock;do
  adb shell am force-stop cn.mimaji.personal
  adb logcat -c
- adb shell am start -W -n cn.mimaji.personal/.Main --es shot "$i"
+ adb shell am start -W -f 0x10200000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n cn.mimaji.personal/.Main --es shot "$i"
  if [[ "$i" != gate && "$i" != unlock ]];then
   for delay in {1..30};do
     if timeout 5 adb logcat -d -s MMJ:I | grep -q DECRYPT_OK; then break;fi
@@ -237,7 +237,9 @@ assert "自动锁定" in dump()
 subprocess.run(["adb","shell","input","keyevent","3"],check=True)
 time.sleep(1)
 subprocess.run(["adb","shell","am","start","-W","-f","0x10200000","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n","cn.mimaji.personal/.Main"],check=True)
-assert "自动锁定" in dump()
+restored=dump()
+shot("resume")
+assert "自动锁定" in restored,[n.get("text") for n in ET.parse("page.xml").iter() if n.get("text")]
 print("SHORT_BACKGROUND_OK")
 hit("分组管理")
 assert "新增分组" in dump()
