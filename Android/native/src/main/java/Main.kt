@@ -184,7 +184,10 @@ open class Main:ComponentActivity(){
  private fun lock(){
   editConflict=false;promptDraft=false;epoch++;work?.cancel();device.stop();token="";db=null;key=null;editing=null;selected="";revealed=false;busy=false;message=""
  }
- override fun onStop(){super.onStop();lock()}
+ // Keep FLAG_SECURE in the task switcher. Never refresh last on resume.
+ override fun onStart(){super.onStart();if(expired())lock()}
+ override fun onResume(){super.onResume();if(expired())lock()}
+ override fun onStop(){if(expired()||isFinishing)lock();super.onStop()}
  private fun expired()=db?.let{android.os.SystemClock.elapsedRealtime()-last>=it.optInt("timeout",5).coerceIn(1,30)*60000L}?:false
  override fun onUserInteraction(){super.onUserInteraction();if(expired())lock();last=android.os.SystemClock.elapsedRealtime()}
  override fun onCreate(state:Bundle?){
@@ -394,7 +397,7 @@ open class Main:ComponentActivity(){
  @Composable private fun Mark(r:JSONObject,n:Int=45){
   val title=r.displayTitle(revealed)
   val id=remember(title,r.text("icon"),r.text("link")){
-   val u=r.text("link").lowercase();val t=title.lowercase()
+   val u=r.text("link").lowercase();val t=title.trim().lowercase()
    r.text("icon").takeIf{it.isNotEmpty()&&marks.has(it)}?:aliases.firstOrNull{(a,_)->t==a || a.length>=2 && (t.startsWith(a)||u.contains("."+a+".")||u.contains("//"+a+".")||a.contains('.')&&u.contains(a))}?.second
   }
   val colors=listOf(0xff5665db,0xff109d94,0xff317af4,0xff9556d9,0xffef8124,0xffdc5075)
@@ -567,7 +570,10 @@ open class Main:ComponentActivity(){
    }
    return
   }
-  val groups=remember(data){all.filter{it.optLong("trash")==0L}.map{it.text("group")}.filter{it.isNotBlank()}.distinct().sorted()}
+  val groups=remember(data){
+   (savedGroups(data)+all.filter{it.optLong("trash")==0L}.map{it.text("group")})
+    .filter{it.isNotBlank()&&it !in listOf("全部","收藏","回收站")}.distinct().sorted()
+  }
   val current=all.find{it.text("uid")==selected}
   val edit=editing
   val tabs=listOf("密码","验证码","生成器","设置")
@@ -706,6 +712,7 @@ open class Main:ComponentActivity(){
        if(deleted.isNotEmpty())item{TextButton(enabled=!readOnly&&!busy,onClick={purge=tag}){Text("清空回收站",color=MaterialTheme.colorScheme.error)}}
       }
      }
+     page=="分组管理"->GroupManager(groups,all){filter="全部";query="";page=""}
      page=="批量整理"->Organizer(all,groups,seedId){filter="全部";query="";page=""}
      page=="坚果云备份"->Nutstore()
      page=="安全检查"->Review(all)
@@ -1246,6 +1253,70 @@ open class Main:ComponentActivity(){
    Text(status)
   }
  }
+ private fun savedGroups(data:JSONObject):List<String>{
+  val a=data.optJSONArray("savedGroups")?:return emptyList()
+  return (0 until a.length()).mapNotNull{a.opt(it) as? String}
+ }
+ @Composable private fun GroupManager(groups:List<String>,rows:List<JSONObject>,done:()->Unit){
+  var source by remember{mutableStateOf("")}
+  var input by remember{mutableStateOf("")}
+  var confirm by remember{mutableStateOf(false)}
+  val base=remember{tag}
+  val target=input.trim()
+  val counts=remember(rows){rows.filter{it.optLong("trash")==0L}.groupingBy{it.text("group")}.eachCount()}
+  val label=when{
+   source.isEmpty()->"新增分组"
+   target.isEmpty()->"移除分组"
+   target in groups->"合并分组"
+   else->"重命名"
+  }
+  val valid=!busy&&!readOnly&&base==tag&&target!=source&&target !in listOf("全部","收藏","回收站")&&(source.isNotEmpty()||target !in groups)
+  fun applyChange(){
+   if(!valid)return
+   val old=source
+   updateVault({data->
+    val names=savedGroups(data).toMutableSet()
+    names.remove(old)
+    if(target.isNotEmpty())names.add(target)
+    data.put("savedGroups",JSONArray(names.sorted()))
+    if(old.isNotEmpty())data.rows().filter{it.optLong("trash")==0L&&it.text("group")==old}.forEach{
+     it.put("group",target).put("changed",System.currentTimeMillis())
+    }
+   },done)
+  }
+  if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(label)},text={Text("涉及 ${counts[source]?:0} 条记录，记录会保留。")},
+   confirmButton={TextButton(enabled=valid,onClick={confirm=false;applyChange()}){Text("确认")}},
+   dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
+  LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
+   item{
+    Text(if(source.isEmpty())"新建空分组" else "编辑 · $source",fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(10.dp))
+    Input("分组名称",input){input=it}
+    Row(verticalAlignment=Alignment.CenterVertically){
+     if(source.isNotEmpty())TextButton(onClick={source="";input=""}){Text("取消编辑")}
+     Spacer(Modifier.weight(1f))
+     Button(enabled=valid,onClick={if(source.isEmpty())applyChange() else confirm=true}){Text(label)}
+    }
+    Text(when{
+     base!=tag->"数据已更新，请重新进入分组管理"
+     readOnly->"连接服务器后可修改"
+     target in listOf("全部","收藏","回收站")->"该名称由系统保留"
+     source.isEmpty()&&target in groups->"分组已存在"
+     else->"选择分组可改名，填入已有名称可合并，清空名称可移除分组。记录会保留。"
+    },color=subdued,fontSize=13.sp)
+   }
+   items(groups,key={it}){g->
+    Panel{
+     Row(Modifier.fillMaxWidth().clickable{source=g;input=g}.padding(15.dp),verticalAlignment=Alignment.CenterVertically){
+      CategoryMark(g,true)
+      Text(g,Modifier.weight(1f).padding(horizontal=10.dp))
+      Text("${counts[g]?:0} 条",color=subdued)
+      Spacer(Modifier.width(10.dp));Glyph("Pencil",16,accent)
+     }
+    }
+   }
+  }
+ }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
   var report by remember(host){mutableStateOf("")}
   var reportOpen by remember{mutableStateOf(false)}
@@ -1325,7 +1396,8 @@ open class Main:ComponentActivity(){
     DividerLine(60);Option("KeyRound","系统自动填充",0xff347ef6){runCatching{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE,Uri.parse("package:"+packageName)))}.onFailure{message="请在系统设置中选择密码集"}}
    }
    Panel{
-    Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
+    Option("Folder","分组管理",0xff5856d6){open("分组管理")}
+    DividerLine(60);Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
     DividerLine(60);Option("Archive","NAS 自动备份",0xff347ef6){report="";reportOpen=true}
     DividerLine(60);Option("Server","坚果云备份",0xff347ef6){open("坚果云备份")}
     DividerLine(60);Option("Archive","导出加密备份",0xff5557cf){
@@ -1411,6 +1483,24 @@ open class Main:ComponentActivity(){
   }
  }
  // The native counter has fixed bounds. Dragging never writes Compose state.
+ private fun android.widget.SeekBar.stateDescriptionCompat(n:Int){androidx.core.view.ViewCompat.setStateDescription(this,"$n 位")}
+ private class LengthCounter(context:Context):android.view.View(context){
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+   textSize=16f*context.resources.displayMetrics.scaledDensity
+   textAlign=android.graphics.Paint.Align.CENTER
+   isFakeBoldText=true
+  }
+  private val labels=Array(65){"$it 位"}
+  private var n=20
+  fun show(value:Int){
+   n=value
+   postInvalidateOnAnimation()
+  }
+  override fun onDraw(canvas:android.graphics.Canvas){
+   val label=labels[n]
+   canvas.drawText(label,width/2f,(height-paint.ascent()-paint.descent())/2f,paint)
+  }
+ }
  @Composable private fun LengthBar(length:Int,enabled:Boolean,commit:(Int)->Unit){
   val latest by rememberUpdatedState(commit)
   val tint=accent.toArgb()
@@ -1419,11 +1509,7 @@ open class Main:ComponentActivity(){
    val density=ctx.resources.displayMetrics.density
    fun dp(n:Int)=(density*n).toInt()
    val title=android.widget.TextView(ctx).apply{text="密码长度";textSize=16f;gravity=android.view.Gravity.CENTER_VERTICAL}
-   val counter=android.widget.TextView(ctx).apply{
-    textSize=16f
-    gravity=android.view.Gravity.CENTER
-    setTypeface(null,android.graphics.Typeface.BOLD)
-   }
+   val counter=LengthCounter(ctx)
    val header=android.widget.LinearLayout(ctx).apply{
     addView(title,android.widget.LinearLayout.LayoutParams(0,-1,1f))
     addView(counter,dp(66),-1)
@@ -1434,6 +1520,7 @@ open class Main:ComponentActivity(){
      return super.onTouchEvent(event)
     }
    }.apply{
+    background=null
     max=5200
     setKeyProgressIncrement(100)
     contentDescription="密码长度滑杆"
@@ -1443,13 +1530,16 @@ open class Main:ComponentActivity(){
      override fun onProgressChanged(bar:android.widget.SeekBar,p:Int,user:Boolean){
       if(user){
        val n=12+(p+50)/100
-       if(counter.tag!=n){counter.tag=n;counter.text="$n 位"}
-       if(!dragging)latest(n)
+       counter.show(n)
+       if(!dragging){counter.contentDescription="$n 位";bar.stateDescriptionCompat(n);latest(n)}
       }
      }
      override fun onStopTrackingTouch(bar:android.widget.SeekBar){
       dragging=false
-      latest(12+(bar.progress+50)/100)
+      val n=12+(bar.progress+50)/100
+      counter.contentDescription="$n 位"
+      bar.stateDescriptionCompat(n)
+      latest(n)
      }
     })
    }
@@ -1460,17 +1550,19 @@ open class Main:ComponentActivity(){
    }
   },update={container->
    val header=container.getChildAt(0) as android.widget.LinearLayout
-   val counter=header.getChildAt(1) as android.widget.TextView
+   val counter=header.getChildAt(1) as LengthCounter
    val bar=container.getChildAt(1) as android.widget.SeekBar
    (header.getChildAt(0) as android.widget.TextView).setTextColor(ink)
    bar.isEnabled=enabled
    if(bar.tag!=length){
-    counter.tag=length;counter.text="$length 位"
+    counter.show(length)
+    counter.contentDescription="$length 位"
+    bar.stateDescriptionCompat(length)
     bar.tag=length
     bar.progress=(length-12)*100
    }
    if(bar.thumbTintList?.defaultColor!=tint){
-    counter.setTextColor(tint)
+    counter.paint.color=tint
     counter.background=android.graphics.drawable.GradientDrawable().apply{
      setColor((tint and 0xffffff) or 0x18000000)
      cornerRadius=10*container.resources.displayMetrics.density
