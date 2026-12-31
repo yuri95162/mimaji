@@ -90,7 +90,7 @@ func TestUploadCap(t *testing.T) {
 		t.Fatal()
 	}
 	r := httptest.NewRequest("PUT", "/api/vault", bytes.NewReader(make([]byte, limit+1)))
-	r.Header.Set("X-Mimaji", "1")
+	testHeaders(r)
 	r.AddCookie(c)
 	w := httptest.NewRecorder()
 	api(w, r)

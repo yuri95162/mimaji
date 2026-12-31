@@ -12,6 +12,8 @@ services:
     ports:
       - "127.0.0.1:17890:8080"
     environment:
+      MIMAJI_MAIL_GRANT_SHA256: "${MIMAJI_MAIL_GRANT_SHA256:-}"
+      MIMAJI_MAIL_QUOTA_MIB: "${MIMAJI_MAIL_QUOTA_MIB:-512}"
       MIMAJI_DAILY: "${MIMAJI_DAILY:-0}"
     volumes:
       - mimaji_backups:/backups

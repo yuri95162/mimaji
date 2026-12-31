@@ -75,6 +75,22 @@ for (const root of ['public', 'Android/assets']) {
   context.importFile()
   await submit()
   assert.ok(preview.includes('id="diffs"'))
+  if(root==='public'){
+    context.prompt=()=> '历史分类'
+    const preserved={uid:'item',pass:'test',fields:[{name:'key',value:'v'}],trash:100,group:'我的'}
+    context.db={rows:[preserved],savedGroups:['我的','同名'],mailGrant:'a'.repeat(64)}
+    backup={rows:[],savedGroups:['同名',' 空组 ','空组','全部'],mailGrant:'b'.repeat(64)}
+    context.importFile()
+    await submit()
+    assert.ok(preview.includes('新增 2 个已保存分组'))
+    await submit()
+    assert.deepEqual([...output.savedGroups],['我的','同名','空组','历史分类'])
+    assert.equal(output.rows[0],preserved)
+    assert.equal(output.mailGrant,context.db.mailGrant)
+    const check=vm.runInNewContext(read('transfer')+';checkGroupName',{need:(ok,msg)=>assert.ok(ok,msg)})
+    assert.equal(check('  '+'🌙'.repeat(64)+' '),'🌙'.repeat(64))
+    for(const bad of ['a'.repeat(65),'系统\n分类','全部','回收站','收藏'])assert.throws(()=>check(bad))
+  }
   context.prompt=()=> 'Moved'
   context.$=()=>({files:[{size:50,text:async()=>'platform,user,password,group\nDemo,A,B,全部'}]})
   context.db={rows:[]}
@@ -133,7 +149,9 @@ for (const root of ['public','Android/assets']) {
   let response
   const api=vm.runInNewContext(app.slice(start,app.indexOf('function gate(',start))+
     app.slice(upload,app.indexOf('\n}',upload)+2)+';({upload,vaultVersion})',{
-      TextEncoder,crypto:globalThis.crypto,AbortSignal,epoch:1,fetch:(_,opt)=>response(opt.method)
+      TextEncoder,crypto:globalThis.crypto,AbortSignal,epoch:1,
+      localStorage:{getItem:()=> 'a'.repeat(32)},
+      fetch:(_,opt)=>{assert.equal(opt.headers['X-Mimaji-Web'],'a'.repeat(32));return response(opt.method)}
     })
   const box={format:'test',ct:'sample'},body=JSON.stringify(box)
   const headers={ETag:await api.vaultVersion(body)}
@@ -201,8 +219,11 @@ for (const root of ['public','Android/assets']) {
   const [icons,identify]=vm.runInNewContext(read('catalog')+'\n'+read('identity')+';[serviceIcons,identify]',{label:r=>r.platform,URL})
   const marks=JSON.parse(readFileSync('Android/native/src/main/assets/marks.json','utf8'))
   for(const [id,base64] of Object.entries(icons))assert.equal(marks[id][1],base64,id)
-  for(const [platform,id] of Object.entries({'中国电信营业厅':'telecom','电信宽带':'telecom','天翼云盘':'cloud189','10086.cn':'cmcc','10010.com':'unicom','QQ邮箱':'qqmail','189.cn':'telecom','电子税务局':'taxcn'}))
+  for(const [platform,id] of Object.entries({'中国电信营业厅':'telecom','电信宽带':'telecom','天翼云盘':'cloud189','10086.cn':'cmcc','10010.com':'unicom','QQ邮箱':'qqmail','189.cn':'telecom','电子税务局':'taxcn','邮储银行':'psbc','中国邮储银行信用卡':'psbc','PsBc':'psbc'}))
     assert.equal(identify({platform}),id,platform)
+  assert.equal(identify({platform:'邮储银行',link:'https://mail.qq.com/'}),'qqmail')
+  assert.equal(identify({platform:'未知平台',link:'https://example.org/psbc.com/'}),'')
+  assert.equal(identify({platform:'邮储银行',icon:'qqmail'}),'qqmail')
   const views=read('views')
   const db={rows:[{group:'旧组'},{group:'A'},{group:'已删除',trash:2}]}
   const groups=vm.runInNewContext(views.slice(views.indexOf('const storedGroups'),views.indexOf('const pageName'))+';groupNames',{db,subset:()=>db.rows.filter(r=>!r.trash)})

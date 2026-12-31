@@ -2283,3 +2283,20 @@ dialog header.editTop{display:flex;align-items:center;justify-content:space-betw
 .categoryPanel aside {grid-column:1 / -1;display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:4px;padding-top:5px}
 .categoryPanel aside button {background:transparent;min-height:42px;color:var(--blue)}
 .categoryPanel aside i {display:none}
+
+
+/* Mouse and touch retain the plain field. Tab navigation gets a neutral edge. */
+body.keyboard :is(input,textarea,select,button,summary,[tabindex]):focus-visible {
+  outline: 2px solid #414d61;
+  outline-offset: 2px;
+}
+body.keyboard .genresult :focus-visible {outline-color:white}
+body:has(.genbox) .workspace, dialog:has(.genbox) {
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  background:#edf3fc;
+}
+#len {touch-action:pan-y}
+@media (forced-colors: active) {
+  body.keyboard :focus-visible {outline: 2px solid Highlight}
+}

@@ -163,7 +163,7 @@ const china = {
   ccb: '建设银行|中国建设银行|建行|ccb.com',
   boc: '中国银行|中行|boc.cn',
   bocom: '交通银行|交行|bankcomm.com',
-  psbc: '邮政储蓄银行|中国邮政储蓄银行|邮储|邮政银行|psbc.com',
+  psbc: '邮政储蓄银行|中国邮政储蓄银行|邮储银行|中国邮储银行|邮储|邮政银行|psbc.com',
   citicbank: '中信银行|中信|citicbank.com',
   cebbank: '光大银行|中国光大银行|光大|cebbank.com',
   cmbc: '民生银行|中国民生银行|民生|cmbc.com.cn',
@@ -221,7 +221,7 @@ function identify(r) {
     if (!input || !input.includes('.')) continue;
     try {
       const u = new URL(input.includes('://') ? input : 'https://' + input);
-      if (!['http:', 'https:'].includes(u.protocol)) continue;
+      if (!['http:', 'https:'].includes(u.protocol)||u.username||u.password) continue;
       let h = u.hostname.toLowerCase().replace(/\.$/, '');
       while (h.includes('.')) {
         if (hosts.has(h)) return hosts.get(h);
@@ -232,7 +232,7 @@ function identify(r) {
   const normalized=fold(name);
   if(!aliases.has(normalized)){
     for(const [alias,id] of aliases){
-      if(['telecom','cmcc','unicom'].includes(id)&&alias.length>=2&&normalized.startsWith(alias))return id;
+      if(['telecom','cmcc','unicom','psbc'].includes(id)&&alias.length>=2&&normalized.startsWith(alias))return id;
     }
   }
   return aliases.get(normalized) || aliases.get(fold(name.split(/[\s·#(（\-_/|｜【]+/)[0])) || '';

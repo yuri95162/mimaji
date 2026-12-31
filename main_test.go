@@ -23,15 +23,23 @@ func sampleBox(value byte) []byte {
 	return buf
 }
 
+const testGrant = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func testHeaders(r *http.Request) {
+	r.Header.Set("X-Mimaji", "1")
+	r.Header.Set("X-Mimaji-Web", testGrant[:32])
+	r.Header.Set("X-Mimaji-Mail", testGrant)
+}
 func testSession(t *testing.T) *http.Cookie {
 	t.Helper()
 	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(testGrant))))
 	t.Setenv("MIMAJI_ACCESS", "")
 	sessions = map[string]time.Time{}
 	failures = nil
 	initStore()
 	r := httptest.NewRequest("POST", "/api/connect", bytes.NewBufferString(code))
-	r.Header.Set("X-Mimaji", "1")
+	testHeaders(r)
 	w := httptest.NewRecorder()
 	api(w, r)
 	cookies := w.Result().Cookies()
@@ -44,7 +52,7 @@ func testSession(t *testing.T) *http.Cookie {
 func requestVault(c *http.Cookie, method string, data []byte, match string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "/api/vault", bytes.NewReader(data))
 	r.AddCookie(c)
-	r.Header.Set("X-Mimaji", "1")
+	testHeaders(r)
 	if match == "*" || method == "GET" {
 		r.Header.Set("If-None-Match", match)
 	} else {
@@ -62,7 +70,7 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/logout", nil)
 	r.AddCookie(c)
-	r.Header.Set("X-Mimaji", "1")
+	testHeaders(r)
 	w := httptest.NewRecorder()
 	api(w, r)
 	if w.Code != 204 || requestVault(c, "GET", nil, "").Code != 401 {
@@ -146,7 +154,7 @@ func TestMailCode(t *testing.T) {
 	})
 	check := func(method, path string, auth bool, want int) {
 		r := httptest.NewRequest(method, "/api/mailcode"+path, nil)
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		if auth {
 			r.AddCookie(c)
 		}
@@ -196,7 +204,7 @@ func TestInboxArchive(t *testing.T) {
 	}
 	check := func(method, path string, auth bool, status int, detail bool) {
 		r := httptest.NewRequest(method, "/api/inbox"+path, nil)
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		if auth {
 			r.AddCookie(cookie)
 		}
@@ -267,7 +275,7 @@ func TestReplayPaginationAndLog(t *testing.T) {
 	apiCall := func(method, path string) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, "/api/inbox"+path, nil)
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		r.AddCookie(cookie)
 		w := httptest.NewRecorder()
 		api(w, r)
@@ -374,6 +382,9 @@ func TestNutstore(t *testing.T) {
 			}
 			return &http.Response{StatusCode: folderStatus, Body: http.NoBody}, nil
 		}
+		if r.Method == "GET" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
+		}
 		calls++
 		b, err := io.ReadAll(r.Body)
 		u, p, ok := r.BasicAuth()
@@ -384,7 +395,7 @@ func TestNutstore(t *testing.T) {
 	})
 	call := func(auth bool, match string, want int) {
 		req := httptest.NewRequest("POST", "/api/nutstore", bytes.NewBufferString("{\"account\":\"test\",\"secret\":\"demo\"}"))
-		req.Header.Set("X-Mimaji", "1")
+		testHeaders(req)
 		req.Header.Set("If-Match", match)
 		if auth {
 			req.AddCookie(cookie)
@@ -443,7 +454,7 @@ func TestPendingBodyDoesNotBlockReads(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()
 	req := httptest.NewRequest("PUT", "/api/vault", r)
-	req.Header.Set("X-Mimaji", "1")
+	testHeaders(req)
 	req.Header.Set("If-None-Match", "*")
 	req.AddCookie(c)
 	result := make(chan int, 1)
@@ -478,7 +489,7 @@ func TestMailGrant(t *testing.T) {
 		for _, key := range []string{"", grant + "x", string(bytes.Repeat([]byte("b"), 64)), grant} {
 			req := httptest.NewRequest("GET", path, nil)
 			req.AddCookie(c)
-			req.Header.Set("X-Mimaji", "1")
+			testHeaders(req)
 			req.Header.Set("X-Mimaji-Mail", key)
 			w := httptest.NewRecorder()
 			api(w, req)
@@ -500,7 +511,7 @@ func TestLoginIsolation(t *testing.T) {
 	check := func(ip, value string, want int) {
 		r := httptest.NewRequest("POST", "/api/connect", bytes.NewBufferString(value))
 		r.RemoteAddr = ip + ":3456"
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		w := httptest.NewRecorder()
 		api(w, r)
 		if w.Code != want {
@@ -527,6 +538,10 @@ func TestDailySchedule(t *testing.T) {
 	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "dav.jianguoyun.com" {
 			t.Fatal("host")
+		}
+		if r.Method == "GET" {
+			data, _ := os.ReadFile(filepath.Join(dir, "vault.json"))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
 		}
 		if r.Method == "PUT" {
 			writes++
@@ -578,7 +593,7 @@ func TestDailySchedule(t *testing.T) {
 	}
 	for _, auth := range []bool{false, true} {
 		r := httptest.NewRequest("GET", "/api/backups", nil)
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		if auth {
 			r.AddCookie(cookie)
 		}
@@ -622,7 +637,7 @@ func TestSevenDayMailAndBatch(t *testing.T) {
 	call := func(path, body string, status int) map[string]any {
 		r := httptest.NewRequest("POST", "/api/inbox/"+path, bytes.NewBufferString(body))
 		r.AddCookie(c)
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		w := httptest.NewRecorder()
 		api(w, r)
 		if w.Code != status {
@@ -1072,7 +1087,7 @@ func TestNativeDevicePairing(t *testing.T) {
 	browser := testSession(t)
 	pair := func(secret string, status int) *http.Cookie {
 		r := httptest.NewRequest("POST", "/api/connect", bytes.NewBufferString(secret))
-		r.Header.Set("X-Mimaji", "1")
+		testHeaders(r)
 		r.Header.Set("X-Mimaji-Pair", "mobile-v1")
 		w := httptest.NewRecorder()
 		api(w, r)
@@ -1102,7 +1117,7 @@ func TestNativeDevicePairing(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/logout", nil)
 	r.AddCookie(phone)
-	r.Header.Set("X-Mimaji", "1")
+	testHeaders(r)
 	w := httptest.NewRecorder()
 	api(w, r)
 	initStore()
@@ -1119,4 +1134,74 @@ func TestNativeDevicePairing(t *testing.T) {
 	}
 	initStore()
 	pair(code, 503)
+}
+
+func TestWebBindingAndMailDefaults(t *testing.T) {
+	c := testSession(t)
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", "")
+	for _, path := range []string{"/api/vault", "/api/logout", "/api/inbox"} {
+		for _, key := range []string{"", "ba" + testGrant[:30], testGrant[:32]} {
+			method := "GET"
+			if path == "/api/logout" {
+				method = "POST"
+				if key == testGrant[:32] {
+					continue
+				}
+			}
+			r := httptest.NewRequest(method, path, nil)
+			r.AddCookie(c)
+			testHeaders(r)
+			r.Header.Set("X-Mimaji-Web", key)
+			w := httptest.NewRecorder()
+			api(w, r)
+			want := 401
+			if key == testGrant[:32] {
+				want = 204
+				if path == "/api/inbox" {
+					want = 403
+				}
+			}
+			if w.Code != want {
+				t.Fatal(path, w.Code)
+			}
+		}
+	}
+}
+func TestArchiveQuotaRestart(t *testing.T) {
+	testSession(t)
+	t.Setenv("MIMAJI_MAIL_QUOTA_MIB", "1")
+	var s inboxState
+	if e := s.load("example.org"); e != nil {
+		t.Fatal(e)
+	}
+	m := letter{ID: 1, To: "x@example.org", Text: string(bytes.Repeat([]byte("a"), 144001))}
+	if s.receive([]letter{m}) == nil {
+		t.Fatal("oversize")
+	}
+	m.Text = m.Text[:140000]
+	for ; m.ID < 8; m.ID++ {
+		if e := s.receive([]letter{m}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if s.receive([]letter{m}) == nil || s.cursor != 7 || !s.full {
+		t.Fatal("quota")
+	}
+	var next inboxState
+	if next.load("example.org") != nil || next.used != s.used || next.receive([]letter{m}) == nil {
+		t.Fatal("restart")
+	}
+	if next.removeIDs([]int64{1}, "delete") != 200 || next.receive([]letter{m}) != nil || next.cursor != 8 {
+		t.Fatal("resume")
+	}
+}
+func TestBackupReadbackMismatch(t *testing.T) {
+	old := backupHTTP.Transport
+	defer func() { backupHTTP.Transport = old }()
+	backupHTTP.Transport = fakeTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})
+	if _, stage, status := uploadBackup(httptest.NewRequest("GET", "/", nil).Context(), sampleBox(1), "test", "test"); stage != "GET" || status == 0 {
+		t.Fatal(stage, status)
+	}
 }

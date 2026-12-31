@@ -175,6 +175,7 @@ function batchDialog() {
 }
 function checkGroupName(name){
   need(!['全部','收藏','回收站'].includes(name.trim()),'该名称已用于系统分类，请换个分类名');
+  need([...name.trim()].length<=64 && !/[\x00-\x1f\x7f-\x9f]/.test(name.trim()),'分类名最多 64 个字符，不能包含控制字符');
   return name.trim();
 }
 function doBatch(a) {
@@ -299,10 +300,13 @@ function resolveImportGroups(rows) {
   const choices=new Map();
   for(const r of rows){
     const group=(r.group||'').trim();
-    if(!['全部','收藏','回收站'].includes(group))continue;
+    if(!['全部','收藏','回收站'].includes(group)&&[...group].length<=64&&!/[\x00-\x1f\x7f-\x9f]/.test(group)){
+      if(r.group)r.group=group;
+      continue;
+    }
     if(!choices.has(group)){
-      const next=prompt('导入分类「'+group+'」与系统分类重名。请输入新名称，取消将停止导入。','导入 · '+group)?.trim();
-      need(next && !['全部','收藏','回收站'].includes(next),'导入已取消，请使用非系统分类名');
+      const next=prompt('导入分类「'+group.slice(0,80)+'」不符合命名规则。请输入新名称，取消将停止导入。','导入 · '+group)?.trim();
+      need(next && !['全部','收藏','回收站'].includes(next) && [...next].length<=64 && !/[\x00-\x1f\x7f-\x9f]/.test(next),'导入已取消，请使用不含控制字符的非系统分类名，最多 64 个字符');
       choices.set(group,next);
     }
     r.group=choices.get(group);
@@ -351,7 +355,11 @@ function reviewHistory(){
    const rename=new Map(chosen.filter(x=>x.type==='group').map(x=>[x.name,x.to]));
    if(!confirm('将 '+remove.size+' 条副本移入回收站，调整 '+rename.size+' 个分类。确认继续？'))return;
    const at=now();
-   const rows=db.rows.map(r=>r.trash?r:remove.has(r.uid)?{...r,trash:at,changed:at}:rename.has(r.group)?{...r,group:rename.get(r.group),changed:at}:r);
+   for(const to of rename.values())checkGroupName(to);
+   const rows=db.rows.map(r=>{
+     const next=rename.has(r.group)?{...r,group:rename.get(r.group),changed:at}:r;
+     return !r.trash && remove.has(r.uid)?{...next,trash:at,changed:at}:next;
+   });
    await commit({...db,rows,savedGroups:[...new Set(storedGroups().map(g=>rename.get(g)??g).filter(Boolean))]},'整理完成',()=>{mode='all';selected='';q=''});
   });
 }

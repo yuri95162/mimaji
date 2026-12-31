@@ -244,7 +244,7 @@ function detail() {
 }
 async function tick() {
   if (!db) return;
-  if (now() - last >= db.timeout * 60000) {
+  if (idleFor() >= db.timeout * 60000) {
     lock();
     return;
   }
@@ -361,11 +361,17 @@ function importFile() {
       const diffs = obj.rows.filter(
         (r) => ids.has(r.uid) && recordFingerprint(byID.get(r.uid)) !== recordFingerprint(r),
       );
-      resolveImportGroups([...list,...diffs]);
+      const incoming = (Array.isArray(obj.savedGroups) ? obj.savedGroups : [])
+        .filter(g=>typeof g==='string' && g.trim()).map(group=>({group}));
+      resolveImportGroups([...list,...diffs,...incoming]);
+      const names=new Set(Array.isArray(db.savedGroups)?db.savedGroups:[]);
+      const before=names.size;
+      for(const {group} of incoming)names.add(group);
+      const added=names.size-before;
       modal(
         '确认导入',
         info(
-          `可新增 ${list.length} 条，其中回收站 ${list.filter((r) => r.trash).length} 条。已跳过 ${obj.rows.length - list.length} 条相同编号的记录。${invalid ? '有 ' + invalid + ' 条验证码密钥需修正。' : ''}`,
+          `新增 ${added} 个已保存分组。可新增 ${list.length} 条，其中回收站 ${list.filter((r) => r.trash).length} 条。已跳过 ${obj.rows.length - list.length} 条相同编号的记录。${invalid ? '有 ' + invalid + ' 条验证码密钥需修正。' : ''}`,
         ) +
           info('将合并记录，保留当前主密码。不同编号的同名账号会分别保存。') +
           (diffs.length
@@ -376,11 +382,12 @@ function importFile() {
           (!db.rows.length
             ? '<label class="check"><input id="prefs" type="checkbox" checked>同时恢复自动锁定与隐私设置</label>'
             : ''),
-        list.length || diffs.length ? action('ok', '确认导入') : action('close', '关闭'),
+        list.length || diffs.length || added ? action('ok', '确认导入') : action('close', '关闭'),
         () =>
           commit(
             {
               ...db,
+              savedGroups:[...names],
               ...($('#prefs')?.checked ? {timeout: obj.timeout, privacy: obj.privacy} : {}),
               rows: [
                 ...db.rows,

@@ -211,9 +211,23 @@ func valid(body []byte) bool {
 	return size(box.Salt) == 16 && size(box.IV) == 12 && size(box.CT) > 16
 }
 func tag(b []byte) string { return fmt.Sprintf("\"%x\"", sha256.Sum256(b)) }
+
+// Cookies follow the hostname across ports. A web session additionally needs
+// a random value stored only in the application's origin. Never log either.
+var webBinding = regexp.MustCompile("^[0-9a-f]{32}$")
+
+func webKey(sid string, r *http.Request) string {
+	b := r.Header.Get("X-Mimaji-Web")
+	if len(sid) != 32 || !webBinding.MatchString(b) {
+		return ""
+	}
+	return sid + "." + b
+}
 func api(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int) { http.Error(w, http.StatusText(status), status) }
-	if r.Header.Get("X-Mimaji") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+	site := r.Header.Get("Sec-Fetch-Site")
+	if r.Header.Get("X-Mimaji") != "1" || (site != "" && site != "same-origin") ||
+		(site != "" && r.Header.Get("X-Mimaji-Pair") == "mobile-v1") {
 		fail(403)
 		return
 	}
@@ -230,7 +244,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
-		authorized := time.Now().Before(sessions[c.Value]) || trusted(c.Value)
+		authorized := time.Now().Before(sessions[webKey(c.Value, r)]) || trusted(c.Value)
 		mu.Unlock()
 		if !authorized {
 			fail(401)
@@ -298,14 +312,19 @@ func api(w http.ResponseWriter, r *http.Request) {
 			cookie(id, 0)
 		} else {
 			id := random()
-			sessions[id] = now.Add(7 * 24 * time.Hour)
+			binding := webKey(id, r)
+			if binding == "" {
+				fail(403)
+				return
+			}
+			sessions[binding] = now.Add(7 * 24 * time.Hour)
 			cookie(id, 604800)
 		}
-		delete(sessions, sid)
+		delete(sessions, webKey(sid, r))
 		w.WriteHeader(204)
 		return
 	}
-	if _, ok := sessions[sid]; !ok && !trusted(sid) {
+	if _, ok := sessions[webKey(sid, r)]; !ok && !trusted(sid) {
 		fail(401)
 		return
 	}
@@ -324,9 +343,13 @@ func api(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(status)
 		return
 	}
-	// Optional second credential. It is stored inside the encrypted vault, never in the session.
+	// Mail always requires a second credential. It is stored inside the encrypted vault, never in the session.
 	if strings.HasPrefix(r.URL.Path, "/api/inbox") || strings.HasPrefix(r.URL.Path, "/api/mailcode") {
-		if expected := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256")); expected != "" {
+		expected := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256"))
+		if expected == "" {
+			fail(403)
+			return
+		} else {
 			supplied := r.Header.Get("X-Mimaji-Mail")
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(supplied)))
 			if len(supplied) != 64 || subtle.ConstantTimeCompare([]byte(expected), []byte(digest)) != 1 {
@@ -352,7 +375,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 			fail(503)
 			return
 		}
-		delete(sessions, sid)
+		delete(sessions, webKey(sid, r))
 		cookie("", -1)
 		w.WriteHeader(204)
 		return
@@ -555,7 +578,26 @@ type mailProgress struct {
 	scan  int
 	known map[int]string
 }
+
+// Quota covers actual encrypted message files, including pending unlinks.
+// Existing archives remain readable even after an administrator lowers a limit.
+const mailCountLimit = 20000
+
+func mailLimit() int64 {
+	if raw := os.Getenv("MIMAJI_MAIL_QUOTA_MIB"); raw != "" {
+		n, e := strconv.ParseInt(raw, 10, 32)
+		if e != nil || n < 1 {
+			return 0
+		}
+		return n << 20
+	}
+	return 512 << 20
+}
+
 type inboxState struct {
+	sizes               map[int64]int64
+	used                int64
+	full                bool
 	historySize         int64
 	pendingIDs          int
 	journalBroken       bool
@@ -599,6 +641,9 @@ func (s *inboxState) read(id int64) (letter, error) {
 }
 func (s *inboxState) load(root string) error {
 	s.root = root
+	s.sizes = map[int64]int64{}
+	s.used = 0
+	s.full = false
 	s.retryUnlink = map[int64]bool{}
 	s.epoch = random()
 	s.revision = 0
@@ -704,6 +749,12 @@ func (s *inboxState) load(root string) error {
 		if _, err := fmt.Sscanf(f.Name(), "inbox-%d.bin", &id); err != nil || s.filename(id) != f.Name() {
 			continue
 		}
+		info, e := f.Info()
+		if e != nil {
+			return e
+		}
+		s.sizes[id] = info.Size()
+		s.used += info.Size()
 		if s.history.Deleted[id] {
 			s.retryUnlink[id] = true
 			continue
@@ -715,9 +766,7 @@ func (s *inboxState) load(root string) error {
 		}
 		m.Text = ""
 		m.searchKey = mailKey(m)
-		if info, e := f.Info(); e == nil {
-			m.archived = info.ModTime()
-		}
+		m.archived = info.ModTime()
 		s.items[id] = m
 		s.ids = append(s.ids, id)
 	}
@@ -940,9 +989,14 @@ func (s *inboxState) list(q url.Values) map[string]any {
 			next = strconv.FormatInt(ids[end-1], 10)
 		}
 	}
-	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "lookupReady": len(interactiveToken) == 64 && domainPattern.MatchString(strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))), "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(ids), "lastSuccess": s.lastSuccess}
+	return map[string]any{"ok": true, "items": items, "configured": s.key != nil, "lookupReady": len(interactiveToken) == 64 && domainPattern.MatchString(strings.ToLower(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_DOMAIN")))), "offline": s.offline, "revision": prefix + strconv.FormatInt(s.revision, 10), "removed": removed, "delta": delta, "next": next, "total": len(ids), "lastSuccess": s.lastSuccess, "archiveBytes": s.used, "quotaBytes": mailLimit(), "quotaCount": mailCountLimit, "archiveCount": len(s.sizes), "quotaFull": s.full || s.used >= mailLimit() || len(s.sizes) >= mailCountLimit}
 }
 func validLetter(m letter, root string) bool {
+	// The Worker clips UTF-16 strings. Allow up to three UTF-8 bytes per unit.
+	if len(m.To) > 320 || len(m.From) > 512*3 || len(m.Subject) > 1024*3 ||
+		len(m.Date) > 64*3 || len(m.Code) > 64*3 || len(m.Text) > 48000*3 {
+		return false
+	}
 	local, domain, ok := strings.Cut(strings.ToLower(m.To), "@")
 	return m.ID > 0 && m.ID <= 9007199254740991 && ok && local != "" && domainPattern.MatchString(domain) && (domain == root || strings.HasSuffix(domain, "."+root))
 }
@@ -988,9 +1042,21 @@ func (s *inboxState) receive(batch []letter) error {
 		nonce := make([]byte, s.key.NonceSize())
 		rand.Read(nonce)
 		name := s.filename(m.ID)
+		size := int64(len(data) + len(nonce) + s.key.Overhead())
+		old, exists := s.sizes[m.ID]
+		if (!exists && len(s.sizes) >= mailCountLimit) || s.used-old+size > mailLimit() {
+			if !s.full {
+				s.record("邮件归档配额不足，请清理邮件或调整配额", len(s.sizes))
+			}
+			s.full = true
+			return fmt.Errorf("mail quota exceeded")
+		}
 		if err = atomic(name, s.key.Seal(nonce, nonce, data, []byte(s.root+name))); err != nil {
 			return err
 		}
+		s.full = false
+		s.used += size - old
+		s.sizes[m.ID] = size
 		if m.ID > s.cursor {
 			if err = atomic("inbox.cursor", []byte(fmt.Sprintf("%s %d", s.root, m.ID))); err != nil {
 				return err
@@ -1030,7 +1096,7 @@ func (s *inboxState) syncMail(token string) bool {
 	if resp.StatusCode != 200 {
 		return false
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, (8<<20)+1))
 	var page struct {
 		OK      bool
 		Items   []letter
@@ -1039,7 +1105,7 @@ func (s *inboxState) syncMail(token string) bool {
 		Domains int
 		More    bool
 	}
-	if err != nil || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
+	if err != nil || len(data) > 8<<20 || json.Unmarshal(data, &page) != nil || !page.OK || page.Items == nil {
 		return false
 	}
 	good := make([]letter, 0, len(page.Items))
@@ -1054,13 +1120,11 @@ func (s *inboxState) syncMail(token string) bool {
 			s.record("邮件格式或域名不匹配，请核对 Worker 配置", skipped)
 		}
 		s.Unlock()
-		if len(good) == 0 {
-			return false
-		}
+		return false // never acknowledge a partial or oversize page
 	}
 	if s.receive(good) != nil {
 		s.Lock()
-		if s.consecutiveFailures%20 == 0 {
+		if !s.full && s.consecutiveFailures%20 == 0 {
 			s.record("本地归档失败，请检查存储空间和权限", len(good))
 		}
 		s.Unlock()
@@ -1158,6 +1222,10 @@ func startInbox() {
 			inbox.expire(now)
 		}
 	}()
+	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256"))) {
+		log.Print("Mail grant missing or invalid; sync paused, local expiration remains active")
+		return
+	}
 	if err != nil || len(token) < 32 {
 		log.Print("Inbox pairing unavailable; local expiration remains active")
 		return
@@ -1306,7 +1374,7 @@ func sendBackup(w http.ResponseWriter, r *http.Request, current []byte) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"name": name})
+	json.NewEncoder(w).Encode(map[string]any{"name": name, "bytes": len(current), "verified": true})
 }
 
 func uploadBackup(parent context.Context, current []byte, account, secret string) (string, string, int) {
@@ -1319,17 +1387,18 @@ func cloudName() string {
 const davFolder = "https://dav.jianguoyun.com/dav/Mimaji/"
 
 // An interrupted PUT may already have committed. Only count a verified copy.
-func checkRemote(p *pendingCopy, account, secret string) (matches bool, code int) {
+func checkRemote(parent context.Context, p *pendingCopy, account, secret string) (matches bool, code int) {
 	if !regexp.MustCompile("^Mimaji-[0-9]{8}-[0-9]{6}-[a-zA-Z0-9_-]{10}[.]json$").MatchString(p.Name) {
 		return false, 400
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 32*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 32*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, davFolder+p.Name, nil)
 	if err != nil {
 		return false, 500
 	}
 	req.SetBasicAuth(account, secret)
+	req.Header.Set("Cache-Control", "no-cache")
 	res, err := backupHTTP.Do(req)
 	if err != nil {
 		return false, 502
@@ -1375,6 +1444,13 @@ func putBackup(parent context.Context, current []byte, account, secret, name str
 			continue
 		}
 		return "", method, code
+	}
+	matches, code := checkRemote(ctx, &pendingCopy{Name: name, Digest: tag(current)}, account, secret)
+	if !matches {
+		if code == 0 {
+			code = 502
+		}
+		return "", "GET", code
 	}
 	return name, "", 0
 }
@@ -1641,7 +1717,7 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 				var name string
 				if p := s.PendingCloud; p != nil {
 					var matches bool
-					matches, code = checkRemote(p, cred.Account, cred.Secret)
+					matches, code = checkRemote(context.Background(), p, cred.Account, cred.Secret)
 					switch {
 					case matches:
 						s.Cloud, s.CloudAt = p.Digest, p.At
@@ -1671,7 +1747,7 @@ func dailyCheck(folder string, cloud bool, credentialFile string, now time.Time)
 					_, stage, code = putBackup(context.Background(), vault, cred.Account, cred.Secret, name)
 					if code == 0 {
 						s.Cloud, s.CloudAt = digest, stamp
-						add("坚果云已接收 · " + name)
+						add(fmt.Sprintf("坚果云读回校验通过 · %d 字节 · %s", len(vault), name))
 					}
 					// A rejected PUT or missing response is reconciled by GET on the next check.
 					if code == 0 || stage == "MKCOL" {
@@ -1792,6 +1868,9 @@ func (s *inboxState) removeIDs(ids []int64, label string) int {
 	}
 	for id := range s.retryUnlink {
 		if err := os.Remove(filepath.Join(dir, s.filename(id))); err == nil || os.IsNotExist(err) {
+			s.used -= s.sizes[id]
+			delete(s.sizes, id)
+			s.full = false
 			delete(s.retryUnlink, id)
 		}
 	}

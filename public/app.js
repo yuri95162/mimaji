@@ -18,12 +18,15 @@ let db = null,
   sync = '已同步',
   busy = false,
   epoch = 0,
-  last = now(),
+  last = now(), lastTick = performance.now(),
   dirty = false,
   modalFn,
   failed = null,
   toastTimer,
   refreshing = false;
+// Include sleep even on browsers that suspend performance.now().
+const idleFor = () => Math.max(now()-last, performance.now()-lastTick);
+function noteActivity(){last=now();lastTick=performance.now()}
 let eventLog = [];
 try {
   const saved = JSON.parse(localStorage.getItem('mimaji-event-log') || '[]');
@@ -221,6 +224,8 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
     if(/^[0-9a-f]{64}$/.test(db.mailGrant))headers={...headers,'X-Mimaji-Mail':db.mailGrant};
   }
   try {
+    const binding=localStorage.getItem('mimaji.web.v1');
+    if(binding)headers={...headers,'X-Mimaji-Web':binding};
     res = await fetch('/api/' + path, {
       method,
       body,
@@ -240,7 +245,7 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
       Error(
         {
           401: '设备未连接或授权已过期',
-          403: '连接被拒绝',
+          403: /^(inbox|mailcode)/.test(path) ? '邮件授权未配置或已变更，请在设置中核对邮件访问保护并同步密码库' : '连接被拒绝，请刷新页面再试',
           412: '另一台设备已修改密码库',
           413: '密码库超出服务器上传限制，请检查 NAS 和反向代理配置',
           429: '尝试次数过多，请一分钟后重试',
@@ -281,6 +286,10 @@ async function submit(stage) {
     const event = { connect: '设备认证', create: '创建主密码', unlock: '解锁密码库' }[stage];
   if (stage === 'connect') {
     try {
+      try {
+        const name='mimaji.web.v1';
+        if(!/^[0-9a-f]{32}$/.test(localStorage.getItem(name)||''))localStorage.setItem(name,uid());
+      } catch { throw Error('请允许此站点保存本地数据后重新验证设备'); }
       await request('connect', 'POST', pass.trim());
     } catch (e) {
       if (e.status === 401) throw Error('设备访问码不正确');
@@ -327,7 +336,7 @@ function start(data, k, s, t, example = false) {
   key = k;
   salt = s;
   etag = t;
-  last = now();
+  noteActivity();
   mode = 'all';
   q = selected = '';
   opened = false;
@@ -400,6 +409,7 @@ async function commit(d, msg, after = () => {}, newKey = key, newSalt = salt) {
       sync = '已同步';
     } catch (e) {
       if (epoch !== token) return;
+      if(e.status===401){failed=box;lock();gate('connect','设备授权已失效，请重新验证后处理未同步副本');return}
       const uncertain = !e.status || e.status >= 500;
       failed = box;
       sync = uncertain?'待确认':'未保存';
@@ -697,13 +707,14 @@ function queryMail(address="",term="") {
       more.hidden=!next;
       if(address)$('#inboxPage .mailTop strong').textContent=isHidden()?'••••••':address;
       if(data.lastSuccess||!data.offline)lastSuccess=new Date(data.lastSuccess?data.lastSuccess*1000:Date.now()).toLocaleTimeString('zh-CN',{hour12:false});
-      hint((data.offline?'NAS 收件中断 · 自动重试':'共 '+(data.total??rows.length)+' 封')+(lastSuccess?' · 上次更新 '+lastSuccess:''));
+      const usage=data.quotaBytes!=null?' · 归档 '+(data.archiveBytes/1048576).toFixed(1)+' / '+data.quotaBytes/1048576+' MiB':'';
+      hint((data.quotaFull?'归档配额不足，请清理邮件或增加配额':data.offline?'NAS 收件中断 · 自动重试':'共 '+(data.total??rows.length)+' 封')+usage+(lastSuccess?' · 上次更新 '+lastSuccess:''));
       panel.timer=setTimeout(poll,5000);
     } catch(e) {
       if(panel!==currentMail)return;
       if([400,401,403].includes(e.status)){hint(e.status===400?'请检查取码邮箱和域名':e.message);return;}
       const wait=e.status===429?60000:delay;
-      hint('连接中断 · '+wait/1000+' 秒后重试'+(lastSuccess?' · 上次更新 '+lastSuccess:''));
+      hint('连接中断 · '+wait/1000+' 秒后重试'+usage+(lastSuccess?' · 上次更新 '+lastSuccess:''));
       panel.timer=setTimeout(()=>poll(append),wait);
       delay=Math.min(60000,wait*2);
     } finally{busyMail=false;more.disabled=false;}

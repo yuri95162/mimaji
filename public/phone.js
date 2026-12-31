@@ -35,8 +35,28 @@ function renderRoll() {
     I(g.saved ? 'Check' : 'Archive', 17) + '<span>' + (g.saved ? '已保存' : '保存记录') + '</span>';
   $('#genName').disabled = !!g.saved;
   $('#genName').oninput = () => (g.name = val('genName'));
-  $('#len').oninput = () => { $('#length').textContent = val('len') + ' 位'; };
-  $('#len').onchange = $('#symbols').onchange = roll;
+  const bar=$('#len'),symbols=$('#symbols'),label=$('#length');
+  const finish=()=>{delete bar.dataset.tracking;symbols.disabled=false};
+  bar.onpointerdown=e=>{
+    if(!e.isPrimary){e.preventDefault();return}
+    bar.dataset.tracking=String(e.pointerId);
+    bar.setPointerCapture(e.pointerId);
+    symbols.disabled=true;
+  };
+  bar.oninput=()=>{label.textContent=bar.value+' 位'};
+  bar.onpointercancel=e=>{
+    if(bar.dataset.tracking!==String(e.pointerId))return;
+    bar.value=g.n;
+    label.textContent=g.n+' 位';
+    finish();
+  };
+  bar.onlostpointercapture=e=>{
+    if(bar.dataset.tracking!==String(e.pointerId))return;
+    finish();
+    if(+bar.value!==g.n)roll();
+  };
+  bar.onchange=()=>{finish();if(+bar.value!==genState.n)roll()};
+  symbols.onchange=roll;
 }
 function roll() {
   const previous = genState;

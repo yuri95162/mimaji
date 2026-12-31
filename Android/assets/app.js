@@ -203,6 +203,8 @@ async function vaultVersion(body) {
 async function request(path = 'vault', method = 'GET', body, headers = {}) {
   let res;
   try {
+    const binding=localStorage.getItem('mimaji.web.v1');
+    if(binding)headers={...headers,'X-Mimaji-Web':binding};
     res = await fetch('/api/' + path, {
       method,
       body,
@@ -269,6 +271,10 @@ async function submit(stage,quick=false) {
     const event = { offline: '离线解锁', connect: '设备认证', create: '创建主密码', unlock: '解锁密码库' }[stage];
   if (stage === 'connect') {
     try {
+      try {
+        const name='mimaji.web.v1';
+        if(!/^[0-9a-f]{32}$/.test(localStorage.getItem(name)||''))localStorage.setItem(name,uid());
+      } catch { throw Error('请允许此站点保存本地数据后重新验证设备'); }
       await request('connect', 'POST', pass.trim());
     } catch (e) {
       if (e.status === 401) throw Error('设备访问码不正确');

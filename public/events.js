@@ -364,6 +364,8 @@ async function copy(text, token = epoch, record = null, what = '') {
   }
 }
 async function run(a, v, b) {
+  if(['saveGen','copyGen','roll','use'].includes(a) && $('#len') &&
+    ($('#len').dataset.tracking || +val('len')!==genState?.n))return toast('请先松开长度滑杆');
   let d = cur(),
     token = epoch;
   if (a === 'close') return dismiss();
@@ -543,11 +545,11 @@ async function run(a, v, b) {
       if(!key||demo)return;
       const hex=data=>Array.from(data,x=>x.toString(16).padStart(2,'0')).join('');
       if(!/^[0-9a-f]{64}$/.test(db.mailGrant)){
-        return modal('邮件访问保护',info('生成随机授权码，存入加密密码库。完成后重新打开此设置，按提示配置 NAS。需所有设备升级后再启用。'),action('ok','生成并保存'),()=>commit({...db,mailGrant:hex(random(32))},'已保存，请重新打开邮件访问保护查看配置'));
+        return modal('邮件访问保护',info('生成随机授权码，存入加密密码库。完成后重新打开此设置，按提示配置 NAS。请先升级所有设备。'),action('ok','生成并保存'),()=>commit({...db,mailGrant:hex(random(32))},'已保存，请重新打开邮件访问保护查看配置'));
       }
       const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(db.mailGrant))));
       if(token!==epoch)return;
-      return modal('邮件访问保护',info('已生成授权码。只有在 NAS 设置下列环境变量并重建服务后才会强制验证。旧客户端无法读取邮件。后台收件不受影响。')+'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">MIMAJI_MAIL_GRANT_SHA256='+hash+'</pre>'+info('恢复旧备份或更换密码库前请确保保留带授权码的备份。'),action('close','关闭'));
+      return modal('邮件访问保护',info('已生成授权码。请在 NAS 设置下列环境变量并重建服务。未配置时会暂停收件和邮件访问，已有邮件仍按七天规则清理。')+'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">MIMAJI_MAIL_GRANT_SHA256='+hash+'</pre>'+info('恢复旧备份或更换密码库前请确保保留带授权码的备份。'),action('close','关闭'));
     }
     case 'davForget':
       localStorage.removeItem('mimaji.dav.v1');
@@ -592,7 +594,7 @@ async function run(a, v, b) {
           catch(e){
             if(e.davCode){
               const hint={401:'请使用坚果云账号和第三方应用密码',403:'请检查应用授权和目录写入权限',404:'请检查备份目录',409:'请检查 Mimaji 文件夹',412:'文件冲突，请重试',429:'请求过于频繁，请稍后再试',507:'云空间不足'}[e.davCode];
-              throw Error((e.davStage==='MKCOL'?'创建目录':'上传')+'失败 ('+e.davCode+') · '+(hint||'请检查 WebDAV 服务'));
+              throw Error((e.davStage==='MKCOL'?'创建目录':e.davStage==='GET'?'读回校验':'上传')+'失败 ('+e.davCode+') · '+(hint||'请检查 WebDAV 服务'));
             }
             if(e.status===403)throw Error('坚果云拒绝访问，请检查账号、应用密码及写入权限');
             if(e.status===502)throw Error('坚果云暂时不可用，请检查 NAS 网络与云空间');
@@ -600,7 +602,7 @@ async function run(a, v, b) {
           }
           const result=await res.json();
           if(token!==epoch)return;
-          let message='已备份 '+result.name;
+          let message=(result.verified?'读回校验通过 · '+result.bytes+' 字节 · ':'已上传，未验证 · ')+result.name;
           try{
             if(keep){
               const iv=random(12);
@@ -618,8 +620,8 @@ async function run(a, v, b) {
     case 'organizeHistory':return reviewHistory();
     case 'groupsEdit':{
       const groups=groupNames(),base=etag;
-      modal('分组管理',select('groupSource','操作',[['','＋ 新增分组'],...groups.map(g=>[g,g+' · '+db.rows.filter(r=>!r.trash&&r.group===g).length+' 条'])],'')+
-        input('groupDest','分组名称','','例如 家庭、工作')+info('选择已有分组可改名、合并或移除。移除分组会保留全部记录。'),
+      modal('分组管理',select('groupSource','操作',[['','＋ 新增分组'],...groups.map(g=>[g,g+' · '+db.rows.filter(r=>r.group===g).length+' 条'])],'')+
+        input('groupDest','分组名称','','例如 家庭、工作')+info('最多 64 个字符。改名、合并或移除会同步更新回收站内的分组，记录会保留。'),
         action('ok','新增分组'),async()=>{
           const from=val('groupSource'),to=val('groupDest').trim();
           need(etag===base,'密码库已更新，请关闭后重试');
@@ -627,12 +629,12 @@ async function run(a, v, b) {
           need(from||to,'请填写分组名称');
           need(from!==to,'分组名称未变化');
           need(from||!groups.includes(to),'分组已存在');
-          const count=db.rows.filter(r=>!r.trash&&r.group===from).length;
-          if(from&&!confirm((to?(groups.includes(to)?'合并到':'重命名为')+'「'+to+'」':'移除分组「'+from+'」')+'？涉及 '+count+' 条记录，记录不会删除。'))return;
+          const count=db.rows.filter(r=>r.group===from).length;
+          if(from&&!confirm((to?(groups.includes(to)?'合并到':'重命名为')+'「'+to+'」':'移除分组「'+from+'」')+'？涉及 '+count+' 条记录（含回收站），记录不会删除。'))return;
           const names=new Set(storedGroups());
           names.delete(from);
           if(to)names.add(to);
-          const rows=from?db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r):db.rows;
+          const rows=from?db.rows.map(r=>r.group===from?{...r,group:to,changed:now()}:r):db.rows;
           await commit({...db,savedGroups:[...names],rows},'分组已更新',()=>{if(from&&mode==='g:'+from)mode=to?'g:'+to:'all'});
         });
       const update=()=>{
@@ -905,12 +907,14 @@ document.addEventListener('keydown', (e) => {
     }
   }
 });
-for (let name of ['keydown', 'pointerdown', 'wheel', 'touchstart'])
+document.addEventListener('keydown',e=>{if(e.key==='Tab')document.body.classList.add('keyboard')},true);
+document.addEventListener('pointerdown',()=>document.body.classList.remove('keyboard'),true);
+for (let name of ['keydown', 'pointerdown', 'wheel', 'touchstart', 'input', 'click'])
   document.addEventListener(
     name,
     () => {
-      if (db && now() - last >= db.timeout * 60000) lock();
-      last = now();
+      if (db && idleFor() >= db.timeout * 60000) lock();
+      noteActivity();
     },
     { passive: true, capture: true },
   );
@@ -918,14 +922,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     document.body.classList.add('away');
     if(db && mode==='mail'){stopMail();$('#mailResult')?.replaceChildren()}
-    if(db && now()-last>=db.timeout*60000){lock();return}
+    if(db && idleFor()>=db.timeout*60000){lock();return}
     if (db) {
       detail();
       for (let x of $$('input[type=text]'))
         if (x.parentNode.querySelector('[data-a=see]')) x.type = 'password';
     }
   } else {
-    if (db && now() - last >= db.timeout * 60000) lock();
+    if (db && idleFor() >= db.timeout * 60000) lock();
     document.body.classList.remove('away');
     resumeMail();
     tick();
