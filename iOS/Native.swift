@@ -127,7 +127,7 @@ private enum Marks{
  static let aliases:[(String,String)]=raw.flatMap{id,data in data[0].split(separator:"|").map{(String($0),id)}}.sorted{$0.0.count>$1.0.count}
  static let cache=NSCache<NSString,UIImage>()
  static func icon(_ r:Row)->UIImage?{
-  let t=r.title.lowercased(),url=r.str("link").lowercased()
+  let t=r.title.lowercased().trimmingCharacters(in:.whitespacesAndNewlines),url=r.str("link").lowercased()
   let name=r.str("icon")
   let id=raw[name] != nil ? name : aliases.first{a,_ in t==a || (a.count>=2 && (t.hasPrefix(a) || url.contains("."+a+".") || url.contains("//"+a+".") || (a.contains(".") && url.contains(a))))}?.1 ?? ""
   if let img=cache.object(forKey:id as NSString){return img}
@@ -193,7 +193,7 @@ struct CodeTile:View{
 struct PrivacyControl:View{
  @EnvironmentObject var v:Vault
  var body:some View{
-  Button{v.shown.toggle();v.lastAction=ProcessInfo.processInfo.systemUptime}label:{
+  Button{v.shown.toggle();v.lastAction=Vault.now}label:{
    Image(systemName:v.shown ? "eye.slash":"eye").font(.system(size:17,weight:.regular))
     .foregroundColor(muted).frame(width:44,height:44).contentShape(Rectangle())
   }.accessibilityLabel(v.shown ? "隐藏全部":"显示全部")
@@ -208,6 +208,23 @@ private struct LengthControl:UIViewRepresentable {
   var commit:((Int)->Void)?
   var previous = -1
   var dragging=false
+  weak var scroller:UIScrollView?
+  var wasDelayed=true
+  override func didMoveToWindow(){
+   super.didMoveToWindow()
+   if let scroll=scroller{scroll.delaysContentTouches=wasDelayed;scroller=nil}
+   guard window != nil else{return}
+   var parent=superview
+   while let view=parent{
+    if let scroll=view as? UIScrollView{
+     scroller=scroll
+     wasDelayed=scroll.delaysContentTouches
+     scroll.delaysContentTouches=false
+     break
+    }
+    parent=view.superview
+   }
+  }
   override init(frame:CGRect){
    super.init(frame:frame)
    let title=UILabel()
@@ -216,7 +233,7 @@ private struct LengthControl:UIViewRepresentable {
    number.textColor = .systemBlue
    number.font = .monospacedDigitSystemFont(ofSize:16,weight:.semibold)
    number.textAlignment = .right
-   number.setContentHuggingPriority(.required,for:.horizontal)
+   number.widthAnchor.constraint(equalToConstant:82).isActive=true
    let header=UIStackView(arrangedSubviews:[title,number])
    slider.minimumValue=12
    slider.maximumValue=64
@@ -252,10 +269,50 @@ private struct LengthControl:UIViewRepresentable {
  func makeUIView(context:Context)->Bar{Bar(frame:.zero)}
  func updateUIView(_ bar:Bar,context:Context){
   bar.commit={count=$0}
-  if !bar.slider.isTracking{
+  if !bar.dragging && !bar.slider.isTracking && bar.previous != count{
    bar.slider.value=Float(count)
    bar.show(count)
   }
+ }
+}
+
+private final class GeneratorState:ObservableObject{
+ var length=20
+ @Published var password=randomPass(20)
+ @Published var symbols=true
+}
+private struct GeneratorControls:View{
+ @EnvironmentObject var v:Vault
+ @ObservedObject var model:GeneratorState
+ @Binding var label:String
+ @FocusState.Binding var naming:Bool
+ let copy:(String)->Void
+ func roll(){model.password=randomPass(model.length,model.symbols)}
+ var body:some View{
+  VStack(spacing:16){
+
+   VStack(alignment:.leading,spacing:16){
+    HStack{Label("随机密码",systemImage:"key.fill").font(.subheadline.weight(.medium));Spacer()
+     Button{roll()}label:{Image(systemName:"arrow.clockwise").frame(width:40,height:40).background(.white.opacity(0.18),in:Circle())}.accessibilityLabel("重新生成")}
+    Text(v.shown ? model.password:"•••• •••• •••• ••••").font(.system(size:18,weight:.semibold,design:.monospaced)).lineLimit(3,reservesSpace:true).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading).privacySensitive()
+    Button{copy(model.password)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
+   }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
+   VStack(spacing:10){
+    LengthControl(count:Binding(get:{model.length},set:{value in v.lastAction=Vault.now;if model.length != value{model.length=value;roll()}})).frame(height:76)
+    Divider()
+    Toggle("包含特殊符号",isOn:$model.symbols).onChange(of:model.symbols){_ in roll()}
+   }.padding(18).panel()
+   HStack{
+    VStack(alignment:.leading,spacing:4){
+     Text("记录名称").font(.caption.weight(.medium)).foregroundColor(muted)
+     TextField("",text:$label,prompt:Text("可选").foregroundColor(muted)).focused($naming).submitLabel(.done).onSubmit{naming=false}
+    }
+    Button("保存"){
+     var r=fresh("生成的密码");let clean=label.trimmingCharacters(in:.whitespacesAndNewlines);r["platform"]=clean.isEmpty ? "随机密码":clean;r["pass"]=model.password;r["changed"]=stamp()
+     naming=false;v.write(r,v.snapshot?.tag ?? ""){label="";roll()}
+    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
+   }.padding(14).panel(19).id("saveGenerator")
+   }.disabled(v.writing)
  }
 }
 
@@ -269,6 +326,7 @@ struct NativeLibrary:View {
  @State private var purgeTag=""
  @State private var logs=false
  @State private var organize=false
+ @State private var groupManager=false
  @State private var dav=false
  @State private var backupPanel=false
  @State private var folderStatus=""
@@ -314,8 +372,7 @@ struct NativeLibrary:View {
  @State private var showDraft=false
  @FocusState private var naming:Bool
  @State private var copied=false
- @State private var generated=randomPass(20)
- @State private var count=20
+ @State private var generatorState=GeneratorState()
  @State private var label=""
 
  @AppStorage("quick") var quick=false
@@ -338,10 +395,9 @@ struct NativeLibrary:View {
  @State private var path=[String]()
 
  @State private var keyboard=false
- @State private var symbols=true
  @State private var sort=false
  @AppStorage("serverName") var serverName="我的 NAS"
- var groups:[String]{Array(Set(v.entries.filter{!$0.deleted}.map{$0.str("group")}.filter{!$0.isEmpty && !["全部","收藏","回收站"].contains($0)})).sorted()}
+ var groups:[String]{v.groupNames}
  var visibleGroups:[String]{["全部","收藏"] + (filter=="回收站" ? ["回收站"]:[]) + groups}
  var results:[Row]{sort ? rows.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending}:rows}
  var eye:some View{PrivacyControl()}
@@ -538,32 +594,9 @@ struct NativeLibrary:View {
    }
   }
  }
- func roll(){generated=randomPass(count,symbols)}
  var generator:some View{
   VStack(spacing:16){
-   Group{
-   VStack(alignment:.leading,spacing:16){
-    HStack{Label("随机密码",systemImage:"key.fill").font(.subheadline.weight(.medium));Spacer()
-     Button{roll()}label:{Image(systemName:"arrow.clockwise").frame(width:40,height:40).background(.white.opacity(0.18),in:Circle())}.accessibilityLabel("重新生成")}
-    Text(v.shown ? generated:"•••• •••• •••• ••••").font(.system(size:18,weight:.semibold,design:.monospaced)).lineLimit(3,reservesSpace:true).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading).privacySensitive()
-    Button{copy(generated)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
-   }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
-   VStack(spacing:10){
-    LengthControl(count:Binding(get:{count},set:{value in if count != value{count=value;generated=randomPass(value,symbols)}})).frame(height:76)
-    Divider()
-    Toggle("包含特殊符号",isOn:$symbols).onChange(of:symbols){_ in roll()}
-   }.padding(18).panel()
-   HStack{
-    VStack(alignment:.leading,spacing:4){
-     Text("记录名称").font(.caption.weight(.medium)).foregroundColor(muted)
-     TextField("",text:$label,prompt:Text("可选").foregroundColor(muted)).focused($naming).submitLabel(.done).onSubmit{naming=false}
-    }
-    Button("保存"){
-     var r=fresh("生成的密码");let clean=label.trimmingCharacters(in:.whitespacesAndNewlines);r["platform"]=clean.isEmpty ? "随机密码":clean;r["pass"]=generated;r["changed"]=stamp()
-     naming=false;v.write(r,tag){label="";roll()}
-    }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
-   }.padding(14).panel(19).id("saveGenerator")
-   }.disabled(v.writing)
+   GeneratorControls(model:generatorState,label:$label,naming:$naming,copy:copy)
    let saved=rows
    if !saved.isEmpty{Text("已保存 · \(saved.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(saved)}
   }
@@ -633,6 +666,8 @@ struct NativeLibrary:View {
    }.padding(.horizontal,16).panel()
    Text("密码库").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
    VStack(spacing:0){
+    Button{groupManager=true}label:{option("folder.badge.gearshape",.indigo,"分组管理")}
+    Divider().padding(.leading,44)
     Button{review=true}label:{option("checkmark.shield",blue,"安全检查")}
     Divider().padding(.leading,44)
     Button{
@@ -715,6 +750,7 @@ struct NativeLibrary:View {
    Button("永久删除回收站全部记录",role:.destructive){clearTrash()}
    Button("取消",role:.cancel){}
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
+  .sheet(isPresented:$groupManager){GroupManager{filter="全部";query=""}}
   .sheet(isPresented:$organize){OrganizePanel(){filter="全部";query=""}}
   .sheet(isPresented:$dav){CloudPanel()}
   .sheet(isPresented:$backupPanel){
@@ -738,9 +774,9 @@ struct NativeLibrary:View {
     Text(copied ? "已复制":(!v.message.isEmpty ? v.message:"离线只读")).font(.footnote.bold()).padding(.horizontal,18).padding(.vertical,10).background(.regularMaterial,in:Capsule()).padding(.bottom,66).allowsHitTesting(false)
    }
   }
-  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=ProcessInfo.processInfo.systemUptime})
-  .onChange(of:query){_ in v.lastAction=ProcessInfo.processInfo.systemUptime}
-  .onChange(of:label){_ in v.lastAction=ProcessInfo.processInfo.systemUptime}
+  .simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Vault.now},including:tab==2 ? .subviews:.all)
+  .onChange(of:query){_ in v.lastAction=Vault.now}
+  .onChange(of:label){_ in v.lastAction=Vault.now}
   .task(id:v.message){
    let value=v.message
    if !value.isEmpty && v.online{
@@ -752,15 +788,14 @@ struct NativeLibrary:View {
    while !Task.isCancelled {
     try? await Task.sleep(nanoseconds:1_000_000_000)
     if Task.isCancelled{return}
-    let minutes=min(30,max(1,v.data?["timeout"] as? Int ?? 5))
-    if ProcessInfo.processInfo.systemUptime-v.lastAction >= Double(minutes)*60{v.lock();return}
+    if v.expired{v.lock();return}
    }
   }
   .task{while !Task.isCancelled{
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
 
-   if draft==nil && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
+   if draft==nil && !groupManager && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
   }}
  }
 }
@@ -874,7 +909,7 @@ struct RelatedEditor:View {
  @EnvironmentObject var v:Vault
  @Binding var d:Draft
  func list(_ k:String)->[Row]{d.row[k] as? [Row] ?? []}
- func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)}
+ func store(_ k:String,_ a:[Row]){d.row[k]=a;v.lastAction=Vault.now;v.checkpoint(d.row,tag:d.tag)}
  func managed(_ key:String,_ index:Int)->Bool{
   guard key=="fields" else{return false}
   let fields=list(key),name=fields[index].str("name")
@@ -908,6 +943,62 @@ struct RelatedEditor:View {
     }
     Button("添加字段"){store(k,list(k)+[["name":"","value":"","secret":true]])}
    }
+  }
+ }
+}
+private struct GroupManager:View{
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var close
+ let didChange:()->Void
+ @State private var source=""
+ @State private var name=""
+ @State private var base=""
+ @State private var confirm=false
+ var target:String{name.trimmingCharacters(in:.whitespacesAndNewlines)}
+ var invalid:Bool{
+  source==target || ["全部","收藏","回收站"].contains(target) || (source.isEmpty && v.groupNames.contains(target))
+ }
+ var action:String{
+  if source.isEmpty{return "新增分组"}
+  if target.isEmpty{return "移除分组"}
+  return v.groupNames.contains(target) ? "合并分组":"重命名"
+ }
+ func apply(){
+  guard !invalid,var obj=v.data,base==v.snapshot?.tag else{v.message="数据已更新，请重新打开分组管理";return}
+  var names=Set(v.savedGroups)
+  names.remove(source)
+  if !target.isEmpty{names.insert(target)}
+  obj["savedGroups"]=names.sorted()
+  if !source.isEmpty{
+   var rows=v.entries
+   for i in rows.indices where !rows[i].deleted && rows[i].str("group")==source{
+    rows[i]["group"]=target
+    rows[i]["changed"]=stamp()
+   }
+   obj["rows"]=rows
+  }
+  let tag=base
+  v.perform{try await v.save(obj,base:tag);didChange();close()}
+ }
+ var body:some View{
+  let counts=Dictionary(grouping:v.entries.filter{!$0.deleted},by:{$0.str("group")})
+  NavigationStack{
+   Form{
+    Section{
+     Picker("分组",selection:$source){
+      Text("＋ 新增分组").tag("")
+      ForEach(v.groupNames,id:\.self){g in Text("\(g) · \(counts[g]?.count ?? 0) 条").tag(g)}
+     }.onChange(of:source){name=$0}
+     TextField("分组名称",text:$name).autocorrectionDisabled().onChange(of:name){_ in v.lastAction=Vault.now}
+     Button(action){if source.isEmpty{apply()}else{confirm=true}}.disabled(invalid || !v.online || v.busy)
+    }footer:{Text("新分组可以暂时为空。选择已有分组后，输入新名称可改名，清空名称可移除分组。记录会保留。")}
+    if !v.message.isEmpty{Text(v.message)}
+   }.navigationTitle("分组管理").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){close()}.disabled(v.busy)}}
+    .onAppear{base=v.snapshot?.tag ?? ""}
+    .confirmationDialog("\(action) · 涉及 \(counts[source]?.count ?? 0) 条记录",isPresented:$confirm,titleVisibility:.visible){
+     Button(action){apply()}
+    }
   }
  }
 }
@@ -956,7 +1047,7 @@ private struct CategoryFields:View{
   return Image(systemName:categorySymbol(g)).font(.system(size:small ? 15:19,weight:.medium)).foregroundColor(colors[i]).frame(width:small ? 28:40,height:small ? 28:40).background(colors[i].opacity(0.13),in:RoundedRectangle(cornerRadius:11))
  }
  var options:some View{
-  let others=Set(v.entries.map{$0.str("group")}.filter{!$0.isEmpty && !categories.contains($0)})
+  let others=v.groupNames.filter{!categories.contains($0)}
   return VStack(spacing:6){
    LazyVGrid(columns:[GridItem(.adaptive(minimum:128),spacing:8)],spacing:8){
     ForEach(categories+others.sorted(),id:\.self){g in
@@ -982,7 +1073,7 @@ private struct CategoryFields:View{
  }
  var basic:some View{
     Section("基本信息"){ForEach(mainKeys,id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Vault.now;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading){Text(captionFor(k,d.row)).font(.caption).foregroundStyle(.secondary)
       if k != "platform" && k != "group" && !v.shown{SecureField("未填写",text:text).id(k)}
       else{TextField("未填写",text:text,axis:.vertical).id(k).textContentType(UITextContentType(rawValue:"")).textInputAutocapitalization(.never).autocorrectionDisabled()}
@@ -1004,7 +1095,7 @@ private struct CategoryFields:View{
    if let i=fields.firstIndex(where:{$0.str("name")==name}){fields[i]["value"]=value;fields[i]["secret"]=true}
    else if !value.isEmpty{fields.append(["name":name,"value":value,"secret":true])}
    d.row["fields"]=fields
-   v.lastAction=ProcessInfo.processInfo.systemUptime
+   v.lastAction=Vault.now
    v.checkpoint(d.row,tag:d.tag)
   })
  }
@@ -1062,13 +1153,13 @@ struct Editor:View{
 
      VStack(alignment:.leading){
       Text("取码邮箱").font(.caption).foregroundColor(muted)
-      let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
+      let binding=Binding<String>(get:{d.row.mailbox},set:{d.row.mailbox=$0;v.lastAction=Vault.now;v.checkpoint(d.row,tag:d.tag)})
       if v.shown{TextField("邮箱地址",text:binding).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()}
       else{SecureField("邮箱地址",text:binding)}
      }
     let optionalKeys=d.row.str("group")=="证件" ? ["pass","link"] : (d.row.str("group")=="API" ? ["pass"]:[])
     ForEach(optionalKeys+["totp","note","tags","expires","name"],id:\.self){k in
-     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=ProcessInfo.processInfo.systemUptime;v.checkpoint(d.row,tag:d.tag)})
+     let text=Binding<String>(get:{d.row.str(k)},set:{value in d.row[k]=value;if k=="link"{d.row["linkCleared"]=value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty};v.lastAction=Vault.now;v.checkpoint(d.row,tag:d.tag)})
      VStack(alignment:.leading,spacing:4){
       Text(captionFor(k,d.row)).font(.caption).foregroundColor(muted)
       if k != "group" && !v.shown{SecureField("未填写",text:text)}
@@ -1120,7 +1211,7 @@ struct Editor:View{
   }.confirmationDialog("放弃尚未保存的修改？",isPresented:$discard,titleVisibility:.visible){
    Button("放弃修改",role:.destructive){v.pending=nil;close()}
    Button("继续编辑",role:.cancel){}
-  }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=ProcessInfo.processInfo.systemUptime})
+  }.interactiveDismissDisabled().simultaneousGesture(DragGesture(minimumDistance:0).onChanged{_ in v.lastAction=Vault.now})
  }
 }
 
@@ -1416,7 +1507,7 @@ struct OrganizePanel:View {
  @State private var confirm=false
  @State private var base=""
  var active:[Row]{v.entries.filter{!$0.deleted}}
- var groups:[String]{Array(Set(active.map{$0.str("group")}.filter{!$0.isEmpty})).sorted()}
+ var groups:[String]{v.groupNames}
  var visible:[Row]{active.filter{r in
   (source==nil || r.str("group")==source) && (search.isEmpty || r.caption.localizedCaseInsensitiveContains(search) || r.str("user").localizedCaseInsensitiveContains(search))
  }}

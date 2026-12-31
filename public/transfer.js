@@ -352,6 +352,6 @@ function reviewHistory(){
    if(!confirm('将 '+remove.size+' 条副本移入回收站，调整 '+rename.size+' 个分类。确认继续？'))return;
    const at=now();
    const rows=db.rows.map(r=>r.trash?r:remove.has(r.uid)?{...r,trash:at,changed:at}:rename.has(r.group)?{...r,group:rename.get(r.group),changed:at}:r);
-   await commit({...db,rows},'整理完成',()=>{mode='all';selected='';q=''});
+   await commit({...db,rows,savedGroups:[...new Set(storedGroups().map(g=>rename.get(g)??g).filter(Boolean))]},'整理完成',()=>{mode='all';selected='';q=''});
   });
 }

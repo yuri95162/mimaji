@@ -330,7 +330,7 @@ h4 {
 .search:focus-within,
 .input > div:focus-within,
 textarea:focus {
-  box-shadow: 0 0 0 3px #007aff25;
+  box-shadow: inset 0 0 0 1px #68738648;
   background: #ffffffba;
 }
 .search kbd {
@@ -1415,7 +1415,7 @@ dialog #notice {
   }
   .phoneHead .search:focus-within {
     background: #fffd;
-    box-shadow: 0 0 0 2px #8fc9ff82;
+    box-shadow: inset 0 0 0 1px #68738648;
   }
   .chips {
     display: flex;
@@ -2164,7 +2164,9 @@ dialog #notice {
 @media (pointer:coarse) {
   .input input,.input textarea,.formbody select,#query,#genName {font-size:16px}
 }
-:focus-visible {outline:2px solid var(--blue);outline-offset:2px}
+:focus-visible {outline:2px solid #748093;outline-offset:2px}
+input:focus-visible,textarea:focus-visible,select:focus-visible{outline:none}
+input:focus-visible:not(.input input,.search input), select:focus-visible{box-shadow:inset 0 -2px #77849980}
 
 
 .inboxWorkspace #detail{display:none}

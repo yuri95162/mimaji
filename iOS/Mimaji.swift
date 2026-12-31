@@ -3,6 +3,19 @@ import UniformTypeIdentifiers
 
 @main struct Mimaji:App {
  @StateObject var store=Vault()
+ @State private var covers=[UIView]()
+ @MainActor private func coverWindows(){
+  guard covers.isEmpty else{return}
+  for scene in UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}){
+   for window in scene.windows where window.isKeyWindow{
+    let cover=UIView(frame:window.bounds)
+    cover.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+    cover.backgroundColor = .systemBackground
+    window.addSubview(cover)
+    covers.append(cover)
+   }
+  }
+ }
  @Environment(\.scenePhase) var phase
  var body:some Scene{
   WindowGroup{
@@ -14,7 +27,14 @@ import UniformTypeIdentifiers
     }
    }.environmentObject(store)
    .onChange(of:phase){p in
-    if p == .background{store.lock()}
+    if p != .active{coverWindows()}
+    if p == .active{
+     if store.expired{store.lock()}
+     let old=covers
+     covers=[]
+     DispatchQueue.main.async{old.forEach{$0.removeFromSuperview()}}
+    }
+    if p == .background && store.expired{store.lock()}
     else if p == .active && !store.host.isEmpty && !store.busy && !store.open && store.snapshot != nil{
      store.perform{try await store.load()}
     }

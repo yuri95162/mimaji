@@ -617,17 +617,32 @@ async function run(a, v, b) {
     }
     case 'organizeHistory':return reviewHistory();
     case 'groupsEdit':{
-      const groups=groupNames();
-      need(groups.length,'暂无分类，可在编辑记录时新建');
-      return modal('管理分类',select('groupSource','原分类',groups.map(g=>[g,g]),groups[0])+
-        input('groupDest','目标分类','','新名称或已有分类名称')+info('输入已有分类将合并。留空只移出分类，不删除记录。'),
-        action('ok','确认修改'),async()=>{
-          const from=val('groupSource'),to=val('groupDest').trim();checkGroupName(to);
+      const groups=groupNames(),base=etag;
+      modal('分组管理',select('groupSource','操作',[['','＋ 新增分组'],...groups.map(g=>[g,g+' · '+db.rows.filter(r=>!r.trash&&r.group===g).length+' 条'])],'')+
+        input('groupDest','分组名称','','例如 家庭、工作')+info('选择已有分组可改名、合并或移除。移除分组会保留全部记录。'),
+        action('ok','新增分组'),async()=>{
+          const from=val('groupSource'),to=val('groupDest').trim();
+          need(etag===base,'密码库已更新，请关闭后重试');
+          checkGroupName(to);
+          need(from||to,'请填写分组名称');
+          need(from!==to,'分组名称未变化');
+          need(from||!groups.includes(to),'分组已存在');
           const count=db.rows.filter(r=>!r.trash&&r.group===from).length;
-          need(from!==to,'分类名称未变化');
-          if(!confirm('将 '+count+' 条有效记录'+(to?'移到「'+to+'」':'移出分类')+'？'))return;
-          await commit({...db,rows:db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r)},'分类已更新',()=>{if(mode==='g:'+from)mode=to?'g:'+to:'all'});
+          if(from&&!confirm((to?(groups.includes(to)?'合并到':'重命名为')+'「'+to+'」':'移除分组「'+from+'」')+'？涉及 '+count+' 条记录，记录不会删除。'))return;
+          const names=new Set(storedGroups());
+          names.delete(from);
+          if(to)names.add(to);
+          const rows=from?db.rows.map(r=>!r.trash&&r.group===from?{...r,group:to,changed:now()}:r):db.rows;
+          await commit({...db,savedGroups:[...names],rows},'分组已更新',()=>{if(from&&mode==='g:'+from)mode=to?'g:'+to:'all'});
         });
+      const update=()=>{
+        const button=sheet.querySelector('[data-a=ok]');
+        button.textContent=!val('groupSource')?'新增分组':!val('groupDest').trim()?'移除分组':'确认修改';
+        button.setAttribute('aria-label',button.textContent);
+      };
+      $('#groupSource').onchange=()=>{$('#groupDest').value=val('groupSource');update()};
+      $('#groupDest').oninput=update;
+      return;
     }
     case 'batch':
       return batchDialog();

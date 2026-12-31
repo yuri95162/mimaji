@@ -85,7 +85,15 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  @Published var events=[String]()
  @Published var lastSync:Date?
  @Published var conflict=false
- var lastAction=ProcessInfo.processInfo.systemUptime
+ // Darwin CLOCK_MONOTONIC includes time asleep, independent of wall-clock changes.
+ static var now:Double{Double(clock_gettime_nsec_np(CLOCK_MONOTONIC))/1e9}
+ var lastAction=Vault.now
+ var expired:Bool{open && Vault.now-lastAction >= Double(min(30,max(1,data?["timeout"] as? Int ?? 5)))*60}
+ var savedGroups:[String]{data?["savedGroups"] as? [String] ?? []}
+ var groupNames:[String]{
+  let names=savedGroups+entries.filter{!$0.deleted}.map{$0.str("group")}
+  return Set(names.filter{!["","全部","收藏","回收站"].contains($0)}).sorted()
+ }
  var pending:(box:Box,tag:String)?
  func event(_ name:String){
   events.insert(Date().formatted(date:.omitted,time:.standard)+"   "+name,at:0)
@@ -283,7 +291,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   let k=try await Task.detached{try password.map{try box.derive($0)} ?? Quick.read()}.value
   let obj=try await Task.detached{try box.decrypt(k)}.value
   guard g==generation else{return}
-  data=obj;key=k;shown = !(obj["privacy"] as? Bool ?? false);lastAction=ProcessInfo.processInfo.systemUptime;event("已解锁")
+  data=obj;key=k;shown = !(obj["privacy"] as? Bool ?? false);lastAction=Vault.now;event("已解锁")
   if online{cache()}
  }
  func enable()throws{guard open else{return};try Quick.enable(key)}

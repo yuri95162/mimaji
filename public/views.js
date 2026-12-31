@@ -23,11 +23,10 @@ function subset(m) {
           m === 't:' + d.kind),
   );
 }
+const storedGroups = () => Array.isArray(db.savedGroups) ? db.savedGroups.filter(g=>typeof g==='string' && g.trim() && !['全部','收藏','回收站'].includes(g)) : [];
 const groupNames = () => [
   ...new Set(
-    subset('all')
-      .map((r) => r.group)
-      .filter(Boolean),
+    [...storedGroups(), ...subset('all').map(r=>r.group).filter(Boolean)],
   ),
 ];
 const pageName = () => navItems.find(([id]) => id === mode)?.[2] || mode.slice(2);
@@ -35,12 +34,12 @@ function nav(m, icon, title, color, count) {
   return `<button class="nav ${mode === m ? 'active' : ''}" data-a="mode" data-v="${esc(m)}"><i style="color:${color}">${I(icon, 20)}</i><span class="clip">${esc(title)}</span><small>${count}</small></button>`;
 }
 function menu() {
-  const counts=new Map();
+  const counts=new Map(storedGroups().map(g=>[g,0]));
   for(const r of db.rows)if(!r.trash&&r.group)counts.set(r.group,(counts.get(r.group)||0)+1);
   const groups = [...counts.keys()];
   return `<div class="navgroup">${navItems.map(([m, i, t, c]) => nav(m, i, t, c, m==='mail'?'':subset(m).length)).join('')}</div>
  ${groups.length ? '<h4>我的分类</h4>' + groups.map((g, j) => nav('g:' + g, 'Folder', g, groupColors[j % 5], counts.get(g))).join('') : ''}
- <h4>工具</h4>${action('groupsEdit','管理分类','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
+ <h4>工具</h4>${action('groupsEdit','分组管理','nav','Folder') + action('types', '资料类型', 'nav', 'Layers') + action('batch', '批量整理', 'nav', 'CheckCheck') + action('gen', '密码生成器', 'nav', 'Dices') + action('backup', '导入与备份', 'nav', 'Archive')}`;
 }
 function sidebar() {
   return `<div class="brand">${mark}<strong>密码集</strong></div><div class="sidenav">${menu()}</div><div class="sidefoot">${action('settings', '设置', 'nav', 'Settings') + btn('lock', demo ? 'LogOut' : 'LockKeyhole', demo ? '退出演示' : '立即锁定', 'ib glass')}</div>`;
@@ -318,7 +317,7 @@ function settings() {
       (demo
         ? info('演示库使用虚构数据，修改仅本次有效。')
         : option('change', '更换主密码', 'KeyRound') + option('mailGrant','邮件访问保护','LockKeyhole') + option('logout', '断开此设备', 'LogOut')) +
-        option('organizeHistory','重复记录与分类整理','Layers')+option('groupsEdit','管理分类','Folder') +
+        option('organizeHistory','重复记录与分类整理','Layers')+option('groupsEdit','分组管理','Folder') +
         option('showEventLog', '查看操作及登录日志', 'List') +
         (legacyCount
           ? option('clearLegacyInfo', '清除旧版原始说明与关联信息', 'Trash2', '', 'danger')

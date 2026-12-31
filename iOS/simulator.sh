@@ -25,6 +25,15 @@ Path("Audit.swift").write_text(s[:start]+'''
     if shot=="unlock"{store.host="https://nas.example.com";store.online=true;UserDefaults.standard.set(shot,forKey:"ready");return}
     try! await store.unlock("example-only")
     let row=store.entries.first!
+    if shot=="0"{
+     store.lastAction=Vault.now-1
+     precondition(!store.expired)
+     store.lastAction=Vault.now-1801
+     precondition(store.expired)
+     store.lastAction=Vault.now
+     store.data?["savedGroups"]=["空组"]
+     precondition(store.groupNames.contains("空组"))
+    }
     precondition(row.identity=="sample" && row.str("pass")=="test-only")
     if shot=="0"{
     let k=try! sealed.derive("example-only")
