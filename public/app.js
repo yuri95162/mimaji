@@ -219,7 +219,7 @@ async function vaultVersion(body) {
 }
 async function request(path = 'vault', method = 'GET', body, headers = {}, signal) {
   let res;
-  if(/^(inbox|mailcode)(?:[/?]|$)/.test(path)){
+  if(/^(inbox|mailcode|mail-grant)(?:[/?]|$)/.test(path)){
     need(db&&key&&!demo,'请先解锁密码库');
     if(/^[0-9a-f]{64}$/.test(db.mailGrant))headers={...headers,'X-Mimaji-Mail':db.mailGrant};
   }
@@ -246,6 +246,8 @@ async function request(path = 'vault', method = 'GET', body, headers = {}, signa
         {
           401: '设备未连接或授权已过期',
           403: /^(inbox|mailcode)/.test(path) ? '邮件授权未配置或已变更，请在设置中核对邮件访问保护并同步密码库' : '连接被拒绝，请刷新页面再试',
+          409: '邮件已绑定其他授权，请同步密码库或检查 NAS 配置',
+          503: path==='mail-grant'?'无法读写邮件授权，请检查 NAS 数据卷及手动配置':'服务暂不可用',
           412: '另一台设备已修改密码库',
           413: '密码库超出服务器上传限制，请检查 NAS 和反向代理配置',
           429: '尝试次数过多，请一分钟后重试',
@@ -712,9 +714,14 @@ function queryMail(address="",term="") {
       panel.timer=setTimeout(poll,5000);
     } catch(e) {
       if(panel!==currentMail)return;
-      if([400,401,403].includes(e.status)){hint(e.status===400?'请检查取码邮箱和域名':e.message);return;}
+      if(e.status===403){
+        hint('请先启用或核对邮件保护');
+        result.innerHTML=action('mailGrant','邮件访问保护','primary','LockKeyhole');
+        return;
+      }
+      if([400,401].includes(e.status)){hint(e.status===400?'请检查取码邮箱和域名':e.message);return;}
       const wait=e.status===429?60000:delay;
-      hint('连接中断 · '+wait/1000+' 秒后重试'+usage+(lastSuccess?' · 上次更新 '+lastSuccess:''));
+      hint('连接中断 · '+wait/1000+' 秒后重试'+(lastSuccess?' · 上次更新 '+lastSuccess:''));
       panel.timer=setTimeout(()=>poll(append),wait);
       delay=Math.min(60000,wait*2);
     } finally{busyMail=false;more.disabled=false;}

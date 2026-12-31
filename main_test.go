@@ -1205,3 +1205,52 @@ func TestBackupReadbackMismatch(t *testing.T) {
 		t.Fatal(stage, status)
 	}
 }
+
+func TestAutomaticMailGrant(t *testing.T) {
+	c := testSession(t)
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", "")
+	box := sampleBox(9)
+	if requestVault(c, "PUT", box, "*").Code != 204 {
+		t.Fatal("vault")
+	}
+	check := func(method, path, grant, base string, want int) {
+		r := httptest.NewRequest(method, path, nil)
+		testHeaders(r)
+		r.AddCookie(c)
+		r.Header.Set("X-Mimaji-Mail", grant)
+		r.Header.Set("If-Match", base)
+		w := httptest.NewRecorder()
+		api(w, r)
+		if w.Code != want {
+			t.Fatal(path, w.Code, want)
+		}
+	}
+	const setup = "/api/mail-grant"
+	check("GET", "/api/inbox", testGrant, "", 403)
+	check("POST", setup, testGrant, "stale", 412)
+	check("POST", setup, "", tag(box), 400)
+	key := c.Value + "." + testGrant[:32]
+	sessions[key] = time.Now().Add(time.Hour)
+	check("POST", setup, testGrant, tag(box), 403)
+	sessions[key] = time.Now().Add(7 * 24 * time.Hour)
+	check("POST", setup, testGrant, tag(box), 204)
+	check("POST", setup, testGrant, tag(box), 204)
+	other := "b" + testGrant[1:]
+	check("POST", setup, other, tag(box), 409)
+	initStore()
+	data, e := os.ReadFile(filepath.Join(dir, mailVerifierFile))
+	if e != nil || string(data) != fmt.Sprintf("%x", sha256.Sum256([]byte(testGrant))) {
+		t.Fatal("persist")
+	}
+	check("GET", "/api/inbox", testGrant, "", 200)
+	check("GET", "/api/inbox", other, "", 403)
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(other))))
+	check("GET", "/api/inbox", other, "", 200)
+	check("POST", setup, testGrant, tag(box), 409)
+	t.Setenv("MIMAJI_MAIL_GRANT_SHA256", "")
+	if atomic(mailVerifierFile, []byte("bad")) != nil {
+		t.Fatal("fixture")
+	}
+	check("POST", setup, testGrant, tag(box), 503)
+	check("GET", "/api/inbox", testGrant, "", 403)
+}

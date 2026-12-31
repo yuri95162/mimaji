@@ -212,6 +212,87 @@ func valid(body []byte) bool {
 }
 func tag(b []byte) string { return fmt.Sprintf("\"%x\"", sha256.Sum256(b)) }
 
+const mailVerifierFile = "mail-grant.sha256"
+
+var grantFormat = regexp.MustCompile("^[a-f0-9]{64}$")
+
+// Missing, invalid and configured are distinct: never replace a damaged verifier.
+func mailVerifier() (string, error) {
+	value := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256"))
+	if value == "" {
+		data, err := os.ReadFile(filepath.Join(dir, mailVerifierFile))
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		value = strings.TrimSpace(string(data))
+	}
+	if !grantFormat.MatchString(value) {
+		return "", fmt.Errorf("invalid mail verifier")
+	}
+	return value, nil
+}
+
+func grantMatches(r *http.Request, expected string) bool {
+	supplied := r.Header.Get("X-Mimaji-Mail")
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(supplied)))
+	return grantFormat.MatchString(supplied) && subtle.ConstantTimeCompare([]byte(expected), []byte(digest)) == 1
+}
+
+// Caller holds mu. The vault must be saved first so a failed write cannot
+// enable an unrecoverable credential. Retry with the same grant is safe.
+func setupMail(w http.ResponseWriter, r *http.Request, expires time.Time) {
+	w.Header().Set("Cache-Control", "no-store")
+	if expires.IsZero() {
+		w.WriteHeader(403)
+		return
+	}
+	expected, err := mailVerifier()
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	fresh := time.Until(expires) > 7*24*time.Hour-10*time.Minute
+	if r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"configured": expected != "", "matched": grantMatches(r, expected), "fresh": fresh})
+		return
+	}
+	if r.Method != "POST" {
+		w.WriteHeader(405)
+		return
+	}
+	if expected != "" {
+		if !grantMatches(r, expected) {
+			w.WriteHeader(409)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	if !fresh {
+		w.WriteHeader(403)
+		return
+	}
+	grant := r.Header.Get("X-Mimaji-Mail")
+	if !grantFormat.MatchString(grant) {
+		w.WriteHeader(400)
+		return
+	}
+	current, err := os.ReadFile(filepath.Join(dir, "vault.json"))
+	if err != nil || !valid(current) || r.Header.Get("If-Match") != tag(current) {
+		w.WriteHeader(412)
+		return
+	}
+	if err := atomic(mailVerifierFile, []byte(fmt.Sprintf("%x", sha256.Sum256([]byte(grant))))); err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	w.WriteHeader(204)
+}
+
 // Cookies follow the hostname across ports. A web session additionally needs
 // a random value stored only in the application's origin. Never log either.
 var webBinding = regexp.MustCompile("^[0-9a-f]{32}$")
@@ -328,6 +409,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 		fail(401)
 		return
 	}
+	if r.URL.Path == "/api/mail-grant" {
+		setupMail(w, r, sessions[webKey(sid, r)])
+		return
+	}
 	if r.URL.Path == "/api/backups" {
 		if r.Method != "GET" {
 			fail(405)
@@ -345,17 +430,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 	}
 	// Mail always requires a second credential. It is stored inside the encrypted vault, never in the session.
 	if strings.HasPrefix(r.URL.Path, "/api/inbox") || strings.HasPrefix(r.URL.Path, "/api/mailcode") {
-		expected := strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256"))
-		if expected == "" {
+		expected, err := mailVerifier()
+		if err != nil || !grantMatches(r, expected) {
 			fail(403)
 			return
-		} else {
-			supplied := r.Header.Get("X-Mimaji-Mail")
-			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(supplied)))
-			if len(supplied) != 64 || subtle.ConstantTimeCompare([]byte(expected), []byte(digest)) != 1 {
-				fail(403)
-				return
-			}
 		}
 	}
 	if r.URL.Path == "/api/inbox" || r.URL.Path == "/api/inbox/log" || r.URL.Path == "/api/inbox/detail" || r.URL.Path == "/api/inbox/delete" || r.URL.Path == "/api/inbox/search" || r.URL.Path == "/api/inbox/batch-delete" {
@@ -1222,16 +1300,16 @@ func startInbox() {
 			inbox.expire(now)
 		}
 	}()
-	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(strings.TrimSpace(os.Getenv("MIMAJI_MAIL_GRANT_SHA256"))) {
-		log.Print("Mail grant missing or invalid; sync paused, local expiration remains active")
-		return
-	}
 	if err != nil || len(token) < 32 {
 		log.Print("Inbox pairing unavailable; local expiration remains active")
 		return
 	}
 	go func() {
 		for {
+			if grant, e := mailVerifier(); e != nil || grant == "" {
+				time.Sleep(5 * time.Second)
+				continue
+			}
 			inbox.Lock()
 			prev := inbox.revision
 			inbox.Unlock()

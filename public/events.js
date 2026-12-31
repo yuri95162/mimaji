@@ -543,13 +543,37 @@ async function run(a, v, b) {
       return backups();
     case 'mailGrant':{
       if(!key||demo)return;
-      const hex=data=>Array.from(data,x=>x.toString(16).padStart(2,'0')).join('');
-      if(!/^[0-9a-f]{64}$/.test(db.mailGrant)){
-        return modal('邮件访问保护',info('生成随机授权码，存入加密密码库。完成后重新打开此设置，按提示配置 NAS。请先升级所有设备。'),action('ok','生成并保存'),()=>commit({...db,mailGrant:hex(random(32))},'已保存，请重新打开邮件访问保护查看配置'));
-      }
-      const hash=hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(db.mailGrant))));
+      const state=await (await request('mail-grant')).json();
       if(token!==epoch)return;
-      return modal('邮件访问保护',info('已生成授权码。请在 NAS 设置下列环境变量并重建服务。未配置时会暂停收件和邮件访问，已有邮件仍按七天规则清理。')+'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">MIMAJI_MAIL_GRANT_SHA256='+hash+'</pre>'+info('恢复旧备份或更换密码库前请确保保留带授权码的备份。'),action('close','关闭'));
+      const hex=data=>Array.from(data,x=>x.toString(16).padStart(2,'0')).join('');
+      const existing=/^[0-9a-f]{64}$/.test(db.mailGrant);
+      if(state.configured){
+        return modal('邮件访问保护',info(state.matched?'已启用。其他设备同步密码库后即可使用。':'当前密码库与 NAS 的邮件授权不匹配。请同步或恢复带原授权的密码库。已保留现有配置。'),action('close','关闭'));
+      }
+      const base=etag;
+      return modal('启用邮件保护',info('授权将保存在加密密码库中，NAS 自动保存校验值。其他设备同步后即可使用。无需修改容器配置。')+
+        (state.fresh?'':input('confirmDevice','请再次验证设备访问码','','仅用于本次确认','password')),
+        action('ok','启用邮件保护'),async()=>{
+          need(base===etag && !failed,'请先同步密码库并处理未保存修改');
+          if(!state.fresh){
+            const code=val('confirmDevice').trim();
+            need(code,'请输入设备访问码');
+            try{await request('connect','POST',code)}
+            catch(e){if(e.status===401)throw Error('设备访问码不正确');throw e}
+          }
+          if(token!==epoch || base!==etag)return;
+          const grant=existing?db.mailGrant:hex(random(32));
+          if(!existing)await commit({...db,mailGrant:grant},'已保存授权，正在配对');
+          if(token!==epoch || failed || db?.mailGrant!==grant)return;
+          try{
+            await request('mail-grant','POST',undefined,{'If-Match':etag});
+          }catch(e){
+            if(token===epoch)modal('邮件配对未完成',info(e.message+'。授权已保留，可重新打开邮件访问保护再试。'),action('close','关闭'));
+            return;
+          }
+          if(token!==epoch)return;
+          dismiss(true);draw();toast('邮件保护已启用，其他设备请同步密码库');
+        });
     }
     case 'davForget':
       localStorage.removeItem('mimaji.dav.v1');
