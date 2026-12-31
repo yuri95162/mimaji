@@ -20,7 +20,9 @@ trap 'kill "$pid" || true' EXIT
 # Install the actual release preview before modifying the isolated smoke-test copy.
 (
  cd native
- gradle assembleRelease -PinstallPreview --max-workers=3
+ # Each hosted run has a fresh signing key. Isolate it from older previews.
+ preview="cn.mimaji.personal.preview.r${GITHUB_RUN_ID:-0}a${GITHUB_RUN_ATTEMPT:-1}"
+ gradle assembleRelease -PinstallPreview -PpreviewId="$preview" --max-workers=3
  apk="$RUNNER_TEMP/Mimaji-2.1.9-preview.apk"
  cp build/outputs/apk/release/*.apk "$apk"
  tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -32,11 +34,11 @@ trap 'kill "$pid" || true' EXIT
   sleep 2
  done
  adb install --no-incremental "$apk"
- adb shell am start -W -n cn.mimaji.personal.preview/cn.mimaji.personal.Main | tee "$RUNNER_TEMP/start.log"
+ adb shell am start -W -n "$preview/cn.mimaji.personal.Main" | tee "$RUNNER_TEMP/start.log"
  grep -q 'Status: ok' "$RUNNER_TEMP/start.log"
  sleep 3
- adb shell pidof cn.mimaji.personal.preview
- adb shell am force-stop cn.mimaji.personal.preview
+ adb shell pidof "$preview"
+ adb shell am force-stop "$preview"
 )
 mkdir "$RUNNER_TEMP/test-native"
 cp -R native/src native/*.gradle native/gradle.properties "$RUNNER_TEMP/test-native/"
@@ -92,7 +94,11 @@ s=p.read_text().replace('  setContent{','''  if(intent.getStringExtra("shot")=="
   check(site("example.com")?.scheme=="https")
   check(site("https://user:pass@example.com")==null)
   check(destination(JSONObject().put("platform","192.0.2.9：18787"))?.port==18787)
-  key=k;db=data;''')
+  key=k;db=data
+  last=android.os.SystemClock.elapsedRealtime()-1801000L
+  check(expired())
+  last=android.os.SystemClock.elapsedRealtime()-1000L
+  check(!expired());''')
 # Only the isolated sample build permits screenshots.
 s=s.replace('else if(!busy&&!needCode&&editing==null)runJob{sync()}','').replace('window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)','').replace('var tab by remember{mutableIntStateOf(0)}','var tab by remember{mutableIntStateOf(intent.getStringExtra("shot")?.toIntOrNull()?:0)}')
 s=s.replace('host="https://nas.example.com";readOnly=false','host="https://nas.example.com";tag="synthetic";readOnly=false')
@@ -226,17 +232,18 @@ hit("隐藏全部")
 assert "hello@example.com" not in dump()
 hit("显示全部")
 assert "hello@example.com" in dump()
+hit("设置")
+assert "自动锁定" in dump()
 subprocess.run(["adb","shell","input","keyevent","3"],check=True)
 time.sleep(1)
 subprocess.run(["adb","shell","am","start","-W","-f","0x10200000","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n","cn.mimaji.personal/.Main"],check=True)
-assert "hello@example.com" in dump()
-print("SHORT_BACKGROUND_OK")
-hit("设置")
 assert "自动锁定" in dump()
+print("SHORT_BACKGROUND_OK")
 hit("分组管理")
 assert "新增分组" in dump()
 shot("groups")
 hit("分组名称")
+time.sleep(1)
 subprocess.run(["adb","shell","input","text","EmptyTeam"],check=True)
 subprocess.run(["adb","shell","input","keyevent","66"],check=True)
 assert 'EmptyTeam' in dump()

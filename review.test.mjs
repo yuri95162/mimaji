@@ -196,3 +196,18 @@ for (const root of ['public','Android/assets']) {
     assert.equal(identify({platform}),id)
   console.log('PASS category labels and bank icons across platforms')
 }
+{
+  const read = file => readFileSync('public/'+file+'.js','utf8')
+  const [icons,identify]=vm.runInNewContext(read('catalog')+'\n'+read('identity')+';[serviceIcons,identify]',{label:r=>r.platform,URL})
+  const marks=JSON.parse(readFileSync('Android/native/src/main/assets/marks.json','utf8'))
+  for(const [id,base64] of Object.entries(icons))assert.equal(marks[id][1],base64,id)
+  for(const [platform,id] of Object.entries({'中国电信营业厅':'telecom','电信宽带':'telecom','天翼云盘':'cloud189','10086.cn':'cmcc','10010.com':'unicom','QQ邮箱':'qqmail','189.cn':'telecom','电子税务局':'taxcn'}))
+    assert.equal(identify({platform}),id,platform)
+  const views=read('views')
+  const db={rows:[{group:'旧组'},{group:'A'},{group:'已删除',trash:2}]}
+  const groups=vm.runInNewContext(views.slice(views.indexOf('const storedGroups'),views.indexOf('const pageName'))+';groupNames',{db,subset:()=>db.rows.filter(r=>!r.trash)})
+  assert.deepEqual([...groups()],['旧组','A'])
+  db.savedGroups=['A','B','B','全部','',null]
+  assert.deepEqual([...groups()],['A','B','旧组'])
+  console.log('PASS existing and empty groups, service icons and telecom aliases')
+}
