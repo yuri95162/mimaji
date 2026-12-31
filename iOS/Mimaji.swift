@@ -120,7 +120,7 @@ struct Gate:View{
    }
    if details{
     Text(v.host).font(.footnote).textSelection(.enabled).foregroundStyle(.secondary)
-    if v.online{Button("撤销本机网络授权",role:.destructive){v.perform{try await v.revokePairing()}}.disabled(v.busy)}
+    if v.online{Button("撤销授权并清除离线副本",role:.destructive){v.perform{try await v.revokePairing()}}.disabled(v.busy)}
    }
    if v.needsCode{
     Text("首次验证后，本机将记住设备授权。").font(.caption).foregroundStyle(.secondary)

@@ -129,7 +129,19 @@ private enum Marks{
  static func icon(_ r:Row)->UIImage?{
   let t=r.title.lowercased().trimmingCharacters(in:.whitespacesAndNewlines),url=r.str("link").lowercased()
   let name=r.str("icon")
-  let id=raw[name] != nil ? name : aliases.first{a,_ in t==a || (a.count>=2 && (t.hasPrefix(a) || url.contains("."+a+".") || url.contains("//"+a+".") || (a.contains(".") && url.contains(a))))}?.1 ?? ""
+  func byHost(_ value:String)->String?{
+   guard value.contains("."),let u=URL(string:value.contains("://") ? value:"https://"+value),
+         ["http","https"].contains(u.scheme?.lowercased() ?? ""),u.user==nil,let host=u.host?.lowercased() else{return nil}
+   let h=host.hasSuffix(".") ? String(host.dropLast()):host
+   return aliases.first{a,_ in a.contains(".") && (h==a || h.hasSuffix("."+a))}?.1
+  }
+  let match=aliases.first{a,_ in t==a} ?? aliases.first{a,id in
+   guard a.count>=2,t.hasPrefix(a) else{return false}
+   if ["telecom","cmcc","unicom","psbc"].contains(id){return true}
+   return t.dropFirst(a.count).first.map{" ·#(（-_/|｜【".contains($0)} ?? false
+  }
+  let automatic=byHost(url) ?? byHost(t) ?? match?.1 ?? ""
+  let id=raw[name] != nil ? name:automatic
   if let img=cache.object(forKey:id as NSString){return img}
   guard let val=raw[id],let bytes=Data(base64Encoded:val[1]),let img=UIImage(data:bytes) else{return nil}
   cache.setObject(img,forKey:id as NSString);return img
@@ -202,11 +214,14 @@ struct PrivacyControl:View{
 // Keep touch tracking and the live counter outside the SwiftUI render loop.
 private struct LengthControl:UIViewRepresentable {
  @Binding var count:Int
+ let activity:()->Void
  final class Bar:UIView {
   let slider=UISlider()
   let number=UILabel()
   var commit:((Int)->Void)?
   var previous = -1
+  var activity:(()->Void)?
+  var original=20
   var dragging=false
   weak var scroller:UIScrollView?
   var wasDelayed=true
@@ -235,12 +250,14 @@ private struct LengthControl:UIViewRepresentable {
    number.textAlignment = .right
    number.widthAnchor.constraint(equalToConstant:82).isActive=true
    let header=UIStackView(arrangedSubviews:[title,number])
+   slider.isExclusiveTouch=true
    slider.minimumValue=12
    slider.maximumValue=64
    slider.accessibilityLabel="密码长度"
    slider.addTarget(self,action:#selector(began),for:.touchDown)
    slider.addTarget(self,action:#selector(changed),for:.valueChanged)
-   slider.addTarget(self,action:#selector(ended),for:[.touchUpInside,.touchUpOutside,.touchCancel])
+   slider.addTarget(self,action:#selector(ended),for:[.touchUpInside,.touchUpOutside])
+   slider.addTarget(self,action:#selector(cancelled),for:.touchCancel)
    let stack=UIStackView(arrangedSubviews:[header,slider])
    stack.axis = .vertical
    stack.translatesAutoresizingMaskIntoConstraints=false
@@ -254,20 +271,28 @@ private struct LengthControl:UIViewRepresentable {
    number.text="\(n) 位"
    slider.accessibilityValue=number.text
   }
-  @objc func began(){dragging=true}
+  @objc func began(){original=previous;dragging=true;activity?()}
+  @objc func cancelled(){
+   dragging=false
+   slider.value=Float(original)
+   show(original)
+  }
   @objc func changed(){
+   activity?()
    show(Int(slider.value.rounded()))
    if !dragging && !slider.isTracking{ended()}
   }
   @objc func ended(){
    dragging=false
    let n=Int(slider.value.rounded())
+   slider.value=Float(n)
    show(n)
    commit?(n)
   }
  }
  func makeUIView(context:Context)->Bar{Bar(frame:.zero)}
  func updateUIView(_ bar:Bar,context:Context){
+  bar.activity=activity
   bar.commit={count=$0}
   if !bar.dragging && !bar.slider.isTracking && bar.previous != count{
    bar.slider.value=Float(count)
@@ -287,7 +312,7 @@ private struct GeneratorControls:View{
  @Binding var label:String
  @FocusState.Binding var naming:Bool
  let copy:(String)->Void
- func roll(){model.password=randomPass(model.length,model.symbols)}
+ func roll(){v.lastAction=Vault.now;model.password=randomPass(model.length,model.symbols)}
  var body:some View{
   VStack(spacing:16){
 
@@ -295,10 +320,10 @@ private struct GeneratorControls:View{
     HStack{Label("随机密码",systemImage:"key.fill").font(.subheadline.weight(.medium));Spacer()
      Button{roll()}label:{Image(systemName:"arrow.clockwise").frame(width:40,height:40).background(.white.opacity(0.18),in:Circle())}.accessibilityLabel("重新生成")}
     Text(v.shown ? model.password:"•••• •••• •••• ••••").font(.system(size:18,weight:.semibold,design:.monospaced)).lineLimit(3,reservesSpace:true).minimumScaleFactor(0.65).frame(maxWidth:.infinity,alignment:.leading).privacySensitive()
-    Button{copy(model.password)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
+    Button{v.lastAction=Vault.now;copy(model.password)}label:{Label("复制密码",systemImage:"doc.on.doc").font(.subheadline.bold()).foregroundColor(blue).frame(maxWidth:.infinity,minHeight:45).background(.white,in:Capsule())}
    }.foregroundColor(.white).padding(20).background(Waves()).clipShape(RoundedRectangle(cornerRadius:26)).shadow(color:blue.opacity(0.18),radius:12,y:6)
    VStack(spacing:10){
-    LengthControl(count:Binding(get:{model.length},set:{value in v.lastAction=Vault.now;if model.length != value{model.length=value;roll()}})).frame(height:76)
+    LengthControl(count:Binding(get:{model.length},set:{value in v.lastAction=Vault.now;if model.length != value{model.length=value;roll()}}),activity:{v.lastAction=Vault.now}).frame(height:76)
     Divider()
     Toggle("包含特殊符号",isOn:$model.symbols).onChange(of:model.symbols){_ in roll()}
    }.padding(18).panel()
@@ -308,6 +333,7 @@ private struct GeneratorControls:View{
      TextField("",text:$label,prompt:Text("可选").foregroundColor(muted)).focused($naming).submitLabel(.done).onSubmit{naming=false}
     }
     Button("保存"){
+     v.lastAction=Vault.now
      var r=fresh("生成的密码");let clean=label.trimmingCharacters(in:.whitespacesAndNewlines);r["platform"]=clean.isEmpty ? "随机密码":clean;r["pass"]=model.password;r["changed"]=stamp()
      naming=false;v.write(r,v.snapshot?.tag ?? ""){label="";roll()}
     }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).disabled(!v.online || v.busy)
@@ -946,6 +972,10 @@ struct RelatedEditor:View {
   }
  }
 }
+private func validGroup(_ value:String)->Bool{
+ !["全部","收藏","回收站"].contains(value) && value.unicodeScalars.count<=64 &&
+ value.unicodeScalars.allSatisfy{$0.value>=32 && !(127...159).contains($0.value)}
+}
 private struct GroupManager:View{
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var close
@@ -956,7 +986,7 @@ private struct GroupManager:View{
  @State private var confirm=false
  var target:String{name.trimmingCharacters(in:.whitespacesAndNewlines)}
  var invalid:Bool{
-  source==target || ["全部","收藏","回收站"].contains(target) || (source.isEmpty && v.groupNames.contains(target))
+  source==target || !validGroup(target) || (source.isEmpty && v.groupNames.contains(target))
  }
  var action:String{
   if source.isEmpty{return "新增分组"}
@@ -971,7 +1001,7 @@ private struct GroupManager:View{
   obj["savedGroups"]=names.sorted()
   if !source.isEmpty{
    var rows=v.entries
-   for i in rows.indices where !rows[i].deleted && rows[i].str("group")==source{
+   for i in rows.indices where rows[i].str("group")==source{
     rows[i]["group"]=target
     rows[i]["changed"]=stamp()
    }
@@ -981,7 +1011,7 @@ private struct GroupManager:View{
   v.perform{try await v.save(obj,base:tag);didChange();close()}
  }
  var body:some View{
-  let counts=Dictionary(grouping:v.entries.filter{!$0.deleted},by:{$0.str("group")})
+  let counts=Dictionary(grouping:v.entries,by:{$0.str("group")})
   NavigationStack{
    Form{
     Section{
@@ -991,7 +1021,7 @@ private struct GroupManager:View{
      }.onChange(of:source){name=$0}
      TextField("分组名称",text:$name).autocorrectionDisabled().onChange(of:name){_ in v.lastAction=Vault.now}
      Button(action){if source.isEmpty{apply()}else{confirm=true}}.disabled(invalid || !v.online || v.busy)
-    }footer:{Text("新分组可以暂时为空。选择已有分组后，输入新名称可改名，清空名称可移除分组。记录会保留。")}
+    }footer:{Text("最多 64 个字符，不能使用系统名称或控制字符。清空名称可移除分组。计数和修改包含回收站，记录会保留。")}
     if !v.message.isEmpty{Text(v.message)}
    }.navigationTitle("分组管理").navigationBarTitleDisplayMode(.inline)
     .toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){close()}.disabled(v.busy)}}
@@ -1189,7 +1219,7 @@ struct Editor:View{
     ToolbarItemGroup(placement:.confirmationAction){PrivacyControl();Button("保存"){
      var row=d.row;row["changed"]=stamp()
      let group=row.str("group").trimmingCharacters(in:.whitespacesAndNewlines)
-     if ["全部","收藏","回收站"].contains(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="该名称已用于系统分类，请换个分类名";return}
+     if !validGroup(group) && group != v.entries.first(where:{$0.identity==row.identity})?.str("group"){v.message="分类名最多 64 个字符，不能使用系统名称或控制字符";return}
      row["group"]=group
      for k in ["fields","refs"]{
       row[k]=(row[k] as? [Row] ?? []).filter{field in
@@ -1583,7 +1613,7 @@ struct OrganizePanel:View {
       }.navigationTitle("移动 \(ids.count) 项").navigationBarTitleDisplayMode(.inline)
        .toolbar{
         ToolbarItem(placement:.cancellationAction){Button("取消"){moving=false}}
-        ToolbarItem(placement:.confirmationAction){Button("移动"){moving=false;apply("group")}.disabled(target.isEmpty || ["全部","收藏","回收站"].contains(target))}
+        ToolbarItem(placement:.confirmationAction){Button("移动"){moving=false;apply("group")}.disabled(target.isEmpty || !validGroup(target))}
        }.disabled(v.busy || !v.online)
      }.presentationDetents([.medium,.large])
     }
@@ -1648,14 +1678,25 @@ struct CloudPanel:View {
       req.httpMethod="PUT"
       req.setValue("*",forHTTPHeaderField:"If-None-Match")
       req.setValue("application/json",forHTTPHeaderField:"Content-Type")
-      let (_,res)=try await session.upload(for:req,from:JSONEncoder().encode(box))
+      let content=try JSONEncoder().encode(box)
+      let (_,res)=try await session.upload(for:req,from:content)
       let result=(res as? HTTPURLResponse)?.statusCode ?? 0
       guard [200,201,204].contains(result) else{status=davError(result,"上传");return}
+      try Task.checkCancellation()
+      req.httpMethod="GET"
+      req.setValue(nil,forHTTPHeaderField:"If-None-Match")
+      req.cachePolicy = .reloadIgnoringLocalCacheData
+      status="正在读回校验…"
+      let (file,reply)=try await session.download(for:req)
+      defer{try? FileManager.default.removeItem(at:file)}
+      guard (reply as? HTTPURLResponse)?.statusCode==200 else{throw Issue("云端读回失败")}
+      let size=try file.resourceValues(forKeys:[.fileSizeKey]).fileSize
+      guard size==content.count,try Data(contentsOf:file,options:.mappedIfSafe)==content else{throw Issue("云端文件与备份不符")}
       try Task.checkCancellation()
       let ok=remember ? v.davSave(user,password,box.salt):v.davClear()
       if ok{saved=remember}
       if !remember{secret=""}
-      status=ok ? "已备份 "+name:"备份成功，本机凭据更新失败";v.event("坚果云备份成功")
+      status=ok ? "读回校验通过 · \(content.count) 字节 · "+name:"备份成功，本机凭据更新失败";v.event("坚果云备份成功")
      }catch{status="备份未完成 · "+error.localizedDescription}
     }
   }

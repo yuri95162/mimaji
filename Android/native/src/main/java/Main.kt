@@ -238,13 +238,20 @@ open class Main:ComponentActivity(){
    finally{if(epoch==id)busy=false}
   }
  }
+ private class AuthRequired:IllegalStateException("请验证设备访问码")
+ private fun revokeLocal(){
+  lock()
+  session=null;box=null;tag="";quick=false;needCode=true;readOnly=true
+  device.clearSession();device.forget();device.clearCache()
+  message="设备授权已失效，请重新验证"
+ }
  private suspend fun request(path:String,body:String?=null,base:String?=null,server:String=host):Reply{
   val grant=if(server==host&&(path.startsWith("/api/inbox")||path.startsWith("/api/mailcode"))){
    checkNotNull(db){"请先解锁密码库"}.optString("mailGrant").takeIf{it.matches(Regex("[0-9a-f]{64}"))}
   }else null
   val sid=session
   val validator=if(path=="/api/vault"&&body==null&&box!=null)tag else ""
-  return withContext(Dispatchers.IO){
+  return try{withContext(Dispatchers.IO){
    val c=URL(server+path).openConnection() as HttpsURLConnection
    try{
     c.connectTimeout=12000;c.readTimeout=15000;c.instanceFollowRedirects=false;c.useCaches=false
@@ -261,12 +268,16 @@ open class Main:ComponentActivity(){
     when(c.responseCode){
      200,204->Reply(c.inputStream.bufferedReader().use{it.readText()},c.getHeaderField("ETag"),c.getHeaderField("Set-Cookie")?.substringBefore(';'))
      304->Reply("",validator,null)
-     401->error("请验证设备访问码")
+     401->throw AuthRequired()
      403->error("访问被拒绝，请同步密码库并核对授权")
      412->error("其他设备已修改，请先核对最新版本")
      else->error("服务响应 "+c.responseCode)
     }
    }finally{c.disconnect()}
+  }}catch(e:AuthRequired){
+   // Only a rejection of the current paired session invalidates offline data.
+   if(sid!=null && sid==session && server==host && path!="/api/connect")revokeLocal()
+   throw e
   }
  }
  private fun decrypt(b:JSONObject,k:ByteArray):JSONObject{
@@ -296,7 +307,7 @@ open class Main:ComponentActivity(){
    box=next;tag=r.tag;readOnly=false;needCode=false;event("同步完成")
   }catch(e:Exception){
    if(e is CancellationException)throw e
-   readOnly=true;needCode=e.message=="请验证设备访问码";if(needCode){session=null;device.clearSession()};throw e
+   readOnly=true;if(e is AuthRequired)needCode=true;throw e
   }
  }
  private fun unlock(pass:String,raw:ByteArray?=null)=runJob{
@@ -397,8 +408,19 @@ open class Main:ComponentActivity(){
  @Composable private fun Mark(r:JSONObject,n:Int=45){
   val title=r.displayTitle(revealed)
   val id=remember(title,r.text("icon"),r.text("link")){
-   val u=r.text("link").lowercase();val t=title.trim().lowercase()
-   r.text("icon").takeIf{it.isNotEmpty()&&marks.has(it)}?:aliases.firstOrNull{(a,_)->t==a || a.length>=2 && (t.startsWith(a)||u.contains("."+a+".")||u.contains("//"+a+".")||a.contains('.')&&u.contains(a))}?.second
+   val t=title.trim().lowercase()
+   fun byHost(input:String):String?{
+    if('.' !in input)return null
+    val u=runCatching{URI(if("://" in input)input else "https://"+input)}.getOrNull()?:return null
+    if(u.scheme.lowercase() !in listOf("http","https")||u.userInfo!=null)return null
+    val domain=u.host?.lowercase()?.trimEnd('.')?:return null
+    return aliases.firstOrNull{(a,_)->'.' in a && (domain==a || domain.endsWith("."+a))}?.second
+   }
+   r.text("icon").takeIf{it.isNotEmpty()&&marks.has(it)}?:byHost(r.text("link").trim())?:byHost(t)?:
+    aliases.firstOrNull{(a,_)->t==a}?.second?:aliases.firstOrNull{(a,id)->
+     a.length>=2 && t.startsWith(a) && (id in listOf("telecom","cmcc","unicom","psbc") ||
+      t.getOrNull(a.length)?.let{it in " ·#(（-_/|｜【"}==true)
+    }?.second
   }
   val colors=listOf(0xff5665db,0xff109d94,0xff317af4,0xff9556d9,0xffef8124,0xffdc5075)
   val tone=Color(colors[title.first().code%colors.size])
@@ -517,8 +539,8 @@ open class Main:ComponentActivity(){
      Text(host,color=subdued,fontSize=13.sp)
      if(!readOnly&&session!=null)TextButton(enabled=!busy,onClick={runJob{
       request("/api/logout","")
-      device.clearSession();session=null;readOnly=true;needCode=true;offline=false;pass="";code=""
-     }}){Text("撤销本机网络授权")}
+      revokeLocal()
+     }}){Text("撤销授权并清除离线副本")}
     }
     if(verify){
      Text("首次验证后，本机将记住设备授权。",fontSize=13.sp,color=subdued)
@@ -613,6 +635,7 @@ open class Main:ComponentActivity(){
   LaunchedEffect(tab,selected){if(tab==1||selected!="")while(true){tick=System.currentTimeMillis();delay(1000)}}
   val activeIcon=listOf("KeyRound","Timer","Dices","Settings")
   val focus=androidx.compose.ui.platform.LocalFocusManager.current
+  val tracking=remember{java.util.concurrent.atomic.AtomicBoolean()}
   var symbols by remember{mutableStateOf(true)}
   var alphabetical by remember{mutableStateOf(false)}
 
@@ -659,8 +682,8 @@ open class Main:ComponentActivity(){
      IconButton(onClick={revealed=!revealed}){Glyph(if(revealed)"EyeOff" else "Eye",19,subdued,if(revealed)"隐藏全部" else "显示全部")}
      if(edit!=null)Button(enabled=!busy&&!editConflict&&edit.title()!="未命名",onClick={
     val groupName=edit.text("group").trim()
-    if(groupName in listOf("全部","收藏","回收站")&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
-     message="该名称已用于系统分类，请换个分类名";return@Button
+    if(!validGroup(groupName)&&groupName!=all.firstOrNull{it.text("uid")==edit.text("uid")}?.text("group")){
+     message="分类名最多 64 个字符，不能使用系统名称或控制字符";return@Button
     }
     val result=JSONObject(edit.toString()).put("group",groupName)
     for(k in listOf("fields","refs")){
@@ -758,10 +781,10 @@ open class Main:ComponentActivity(){
           Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
            Glyph("KeyRound",19,Color.White)
            Text("随机密码",Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.Medium)
-           IconButton(enabled=!writing,onClick={roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
+           IconButton(enabled=!writing,onClick={if(!tracking.get())roll()},modifier=Modifier.background(Color.White.copy(.18f),CircleShape)){Glyph("RefreshCw",19,Color.White,"重新生成")}
           }
           Text(if(revealed)generated else "•••• •••• •••• ••••",modifier=Modifier.fillMaxWidth(),minLines=if(revealed)3 else 1,color=Color.White,fontSize=18.sp,lineHeight=23.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Bold)
-          Button(onClick={copy(generated)},modifier=Modifier.fillMaxWidth().height(46.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff2065e7))){
+          Button(onClick={if(!tracking.get())copy(generated)},modifier=Modifier.fillMaxWidth().height(46.dp),colors=ButtonDefaults.buttonColors(containerColor=Color.White,contentColor=Color(0xff2065e7))){
            Glyph("Copy",18);Spacer(Modifier.width(8.dp));Text("复制密码")
           }
          }
@@ -769,10 +792,10 @@ open class Main:ComponentActivity(){
         item{
          Panel{
           Column(Modifier.padding(horizontal=18.dp,vertical=12.dp)){
-           LengthBar(size,!writing){next->if(size!=next){size=next;roll()}}
+           LengthBar(size,!writing,tracking){next->if(size!=next){size=next;roll()}}
            DividerLine()
            Row(verticalAlignment=Alignment.CenterVertically){
-            Text("包含特殊符号",Modifier.weight(1f));Switch(symbols,{symbols=it;roll()},enabled=!writing)
+            Text("包含特殊符号",Modifier.weight(1f));Switch(symbols,{if(!tracking.get()){symbols=it;roll()}},enabled=!writing)
            }
           }
          }
@@ -781,7 +804,7 @@ open class Main:ComponentActivity(){
         item(key="generator-name"){
          Row(Modifier.fillMaxWidth().padding(vertical=16.dp).clip(RoundedCornerShape(18.dp)).background(surfaceColor).padding(end=9.dp),verticalAlignment=Alignment.CenterVertically){
           Box(Modifier.weight(1f)){Input("记录名称（可选）",name){if(!writing)name=it}}
-          Button(onClick={focus.clearFocus();save(fresh("生成的密码").put("platform",name.trim().ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
+          Button(onClick={if(tracking.get())return@Button;focus.clearFocus();save(fresh("生成的密码").put("platform",name.trim().ifBlank{"随机密码"}).put("pass",generated)){name="";roll()}},enabled=!busy&&!readOnly){Text("保存")}
          }
         }
         if(!naming&&filtered.isNotEmpty())item{SectionLabel("已保存 · "+filtered.size)}
@@ -1136,7 +1159,7 @@ open class Main:ComponentActivity(){
     }
     Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
      TextButton(enabled=active,onClick={target="";moving=false;applyBatch("group")}){Text("移出分类")}
-     Button(enabled=active&&target.isNotBlank()&&target.trim() !in listOf("全部","收藏","回收站"),onClick={moving=false;applyBatch("group")}){Text("确认移动")}
+     Button(enabled=active&&target.isNotBlank()&&validGroup(target.trim()),onClick={moving=false;applyBatch("group")}){Text("确认移动")}
     }
    }
   }
@@ -1236,11 +1259,20 @@ open class Main:ComponentActivity(){
         }
        }
        send(true);send(false)
+       val read=okhttp3.Request.Builder().url("https://dav.jianguoyun.com/dav/Mimaji/"+name)
+        .header("Authorization","Basic "+auth).header("Cache-Control","no-cache").build()
+       client.newCall(read).execute().use{response->
+        val source=response.body?.source()
+        check(response.code==200 && source!=null && source.request(content.size.toLong()) &&
+         source.readByteArray(content.size.toLong()).contentEquals(content) && source.exhausted()){
+         "已上传但读回校验未通过，请检查云端文件"
+        }
+       }
       }
       val ok=if(keep)device.saveDav(salt,credentials) else device.clearDav()
       if(ok)saved=keep
       if(!keep)secret=""
-      status=if(ok)"已备份 "+name else "备份成功，本机凭据更新失败";event("坚果云备份成功")
+      status=if(ok)"读回校验通过 · ${content.size} 字节 · "+name else "备份成功，本机凭据更新失败";event("坚果云备份成功")
      }catch(e:CancellationException){throw e}catch(e:Exception){status=when(e){
       is IllegalStateException->e.message?:"备份失败"
       is java.net.UnknownHostException->"无法解析坚果云域名，请检查 DNS"
@@ -1253,6 +1285,8 @@ open class Main:ComponentActivity(){
    Text(status)
   }
  }
+ private fun validGroup(name:String)=name !in listOf("全部","收藏","回收站") &&
+  name.codePointCount(0,name.length)<=64 && name.none{it.isISOControl()}
  private fun savedGroups(data:JSONObject):List<String>{
   val a=data.optJSONArray("savedGroups")?:return emptyList()
   return (0 until a.length()).mapNotNull{a.opt(it) as? String}
@@ -1263,14 +1297,14 @@ open class Main:ComponentActivity(){
   var confirm by remember{mutableStateOf(false)}
   val base=remember{tag}
   val target=input.trim()
-  val counts=remember(rows){rows.filter{it.optLong("trash")==0L}.groupingBy{it.text("group")}.eachCount()}
+  val counts=remember(rows){rows.groupingBy{it.text("group")}.eachCount()}
   val label=when{
    source.isEmpty()->"新增分组"
    target.isEmpty()->"移除分组"
    target in groups->"合并分组"
    else->"重命名"
   }
-  val valid=!busy&&!readOnly&&base==tag&&target!=source&&target !in listOf("全部","收藏","回收站")&&(source.isNotEmpty()||target !in groups)
+  val valid=!busy&&!readOnly&&base==tag&&target!=source&&validGroup(target)&&(source.isNotEmpty()||target !in groups)
   fun applyChange(){
    if(!valid)return
    val old=source
@@ -1279,12 +1313,12 @@ open class Main:ComponentActivity(){
     names.remove(old)
     if(target.isNotEmpty())names.add(target)
     data.put("savedGroups",JSONArray(names.sorted()))
-    if(old.isNotEmpty())data.rows().filter{it.optLong("trash")==0L&&it.text("group")==old}.forEach{
+    if(old.isNotEmpty())data.rows().filter{it.text("group")==old}.forEach{
      it.put("group",target).put("changed",System.currentTimeMillis())
     }
    },done)
   }
-  if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(label)},text={Text("涉及 ${counts[source]?:0} 条记录，记录会保留。")},
+  if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(label)},text={Text("涉及 ${counts[source]?:0} 条记录（含回收站），记录会保留。")},
    confirmButton={TextButton(enabled=valid,onClick={confirm=false;applyChange()}){Text("确认")}},
    dismissButton={TextButton(onClick={confirm=false}){Text("取消")}})
   LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -1300,9 +1334,9 @@ open class Main:ComponentActivity(){
     Text(when{
      base!=tag->"数据已更新，请重新进入分组管理"
      readOnly->"连接服务器后可修改"
-     target in listOf("全部","收藏","回收站")->"该名称由系统保留"
+     !validGroup(target)->"最多 64 个字符，不能使用系统名称或控制字符"
      source.isEmpty()&&target in groups->"分组已存在"
-     else->"选择分组可改名，填入已有名称可合并，清空名称可移除分组。记录会保留。"
+     else->"选择分组可改名，填入已有名称可合并，清空名称可移除分组。计数和修改包含回收站。"
     },color=subdued,fontSize=13.sp)
    }
    items(groups,key={it}){g->
@@ -1341,7 +1375,7 @@ open class Main:ComponentActivity(){
   var log by remember{mutableStateOf(false)}
   if(timeout)AlertDialog(onDismissRequest={timeout=false},title={Text("自动锁定")},text={
    Column{
-    Text("在所有设备同步空闲锁定时间。切到后台时仍立即锁定。",color=subdued,fontSize=14.sp)
+    Text("切到后台会遮挡内容。未超时可直接返回，超时、手动锁定或重启应用后需解锁。",color=subdued,fontSize=14.sp)
     listOf(1,5,10,15,30).forEach{m->
      Row(Modifier.fillMaxWidth().clickable(enabled=!readOnly&&!busy){
       timeout=false;updateVault({it.put("timeout",m)})
@@ -1493,15 +1527,16 @@ open class Main:ComponentActivity(){
   private val labels=Array(65){"$it 位"}
   private var n=20
   fun show(value:Int){
+   if(n==value)return
    n=value
-   postInvalidateOnAnimation()
+   invalidate()
   }
   override fun onDraw(canvas:android.graphics.Canvas){
    val label=labels[n]
    canvas.drawText(label,width/2f,(height-paint.ascent()-paint.descent())/2f,paint)
   }
  }
- @Composable private fun LengthBar(length:Int,enabled:Boolean,commit:(Int)->Unit){
+ @Composable private fun LengthBar(length:Int,enabled:Boolean,tracking:java.util.concurrent.atomic.AtomicBoolean,commit:(Int)->Unit){
   val latest by rememberUpdatedState(commit)
   val tint=accent.toArgb()
   val ink=LocalContentColor.current.toArgb()
@@ -1515,9 +1550,21 @@ open class Main:ComponentActivity(){
     addView(counter,dp(66),-1)
    }
    val track=object:android.widget.SeekBar(ctx){
+    override fun onDetachedFromWindow(){tracking.set(false);super.onDetachedFromWindow()}
     override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
-     if(isEnabled && event.actionMasked==android.view.MotionEvent.ACTION_DOWN)parent?.requestDisallowInterceptTouchEvent(true)
-     return super.onTouchEvent(event)
+     val action=event.actionMasked
+     if(isEnabled && action==android.view.MotionEvent.ACTION_DOWN){
+      tracking.set(true)
+      parent?.requestDisallowInterceptTouchEvent(true)
+     }
+     if(action==android.view.MotionEvent.ACTION_CANCEL){
+      val saved=tag as? Int ?: length
+      progress=(saved-12)*100
+      counter.show(saved)
+     }
+     val handled=super.onTouchEvent(event)
+     if(action==android.view.MotionEvent.ACTION_CANCEL || action==android.view.MotionEvent.ACTION_UP || !handled)tracking.set(false)
+     return handled
     }
    }.apply{
     background=null

@@ -295,7 +295,7 @@ swipe(left+15,right-5)
 assert "64 位" in dump()
 print("GENERATOR_SLIDER")
 subprocess.run(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal","reset"],stdout=subprocess.DEVNULL)
-for _ in range(3):
+for _ in range(10):
  swipe(right-5,left+5)
  swipe(left+5,right-5)
 stats=subprocess.check_output(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal"],text=True)
@@ -330,7 +330,7 @@ y=str(height//2)
 swipe(left+15,right-5)
 print("SYSTEM_SLIDER")
 subprocess.run(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal","reset"],stdout=subprocess.DEVNULL)
-for _ in range(3):
+for _ in range(10):
  swipe(right-5,left+5)
  swipe(left+5,right-5)
 stats=subprocess.check_output(["adb","shell","dumpsys","gfxinfo","cn.mimaji.personal"],text=True)

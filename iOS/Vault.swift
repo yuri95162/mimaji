@@ -151,8 +151,14 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  }
  func revokePairing() async throws{
   _=try await send("/api/logout",body:Data())
+  revokeLocal()
+ }
+ private func revokeLocal(){
+  lock();stopSharing();Quick.forget()
+  snapshot=nil;needsCode=true;online=false;lastSync=nil
   SecItemDelete(pairingQuery as CFDictionary)
-  needsCode=true;online=false
+  try? FileManager.default.removeItem(at:Snapshot.file)
+  message="设备授权已失效，请重新验证"
  }
  func reset(){
   SecItemDelete(pairingQuery as CFDictionary)
@@ -226,8 +232,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   case 200,204,304:return (bytes,h)
   case 401:
    if path != "/api/connect",credential==pairing(){
-    SecItemDelete(pairingQuery as CFDictionary)
-    needsCode=true;online=false
+    if credential != nil{revokeLocal()}else{needsCode=true;online=false}
    }
    throw Issue("请验证设备访问码")
   case 403:throw Issue("访问被拒绝，请同步密码库并核对授权")

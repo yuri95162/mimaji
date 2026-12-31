@@ -83,6 +83,11 @@ s=s.replace('func makeUIView(context:Context)->Bar{Bar(frame:.zero)}',"""func ma
   precondition(probe.previous==end)
   probe.slider.sendActions(for:.touchUpInside)
  }
+ probe.slider.sendActions(for:.touchDown)
+ probe.slider.value=64
+ probe.slider.sendActions(for:.valueChanged)
+ probe.slider.sendActions(for:.touchCancel)
+ precondition(probe.slider.value==32 && probe.previous==32)
  precondition(commits==[64,12,48,32])
  return Bar(frame:.zero)
 }""")
