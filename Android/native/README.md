@@ -31,6 +31,6 @@ Android 使用 Kotlin、Jetpack Compose、Android Keystore 和系统自动填充
 
 ### Android 正式版自动签名
 
-在 GitHub Actions 仓库 Secrets 配置 MIMAJI_ANDROID_P12（PKCS12 文件的单行 Base64，别名 mimaji）与 MIMAJI_ANDROID_PASSWORD（密钥库及私钥共用密码）。禁止提交密钥、口令或其编码值。仅授予可信维护者仓库写入权限，保护主分支及工作流变更。
+在 GitHub android-signing 环境 Secrets 配置 ANDROID_KEYSTORE_B64（PKCS12 文件的单行 Base64，别名 mimaji）与 ANDROID_STORE_PASSWORD（密钥库及私钥共用密码）。禁止提交密钥、口令或其编码值。仅授予可信维护者仓库写入权限，保护主分支及工作流变更。
 
 首次在 main 手动运行 Android signed release 验证配置，验证包只保留七天，不上传至发布页。后续在 GitHub 网页或用维护者身份发布正式 Release 时，使用主分支历史中的 v 加 VERSION 标签。流程从该标签编译，检查包名、版本和签名证书，再上传 APK 与独立 SHA-256 文件。仅推标签、预发布、普通推送和拉取请求不会触发正式签名。请勿用默认 GITHUB_TOKEN 创建 Release，该令牌创建的事件通常不会触发其他工作流。已有同名附件不会被覆盖。
