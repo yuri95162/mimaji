@@ -28,3 +28,9 @@ Android 使用 Kotlin、Jetpack Compose、Android Keystore 和系统自动填充
 - 在仓库根目录使用 JDK 17、Gradle 8.10.2、Android SDK 35 执行 `gradle -p Android/native assembleRelease`，使用个人密钥给输出 APK 签名。共享 Android/res 资源，不打包 Android/assets。上一级的 build.ps1 仅用于 1.x。
 - iOS 在 macOS 和 Xcode 环境中进入 iOS 目录执行 `bash build.sh`，输出未签名 IPA。旧的 LibraryWeb.swift、prepare.py 和 mobile.js 不参与原生构建。
 - 测试用 iOS/sample.json 是用随机材料生成的虚构样本，主密码 example-only。模拟器测试通过独立临时目录或测试入口读取它。正式安装包不含样本。
+
+### Android 正式版自动签名
+
+在 GitHub Actions 仓库 Secrets 配置 MIMAJI_ANDROID_P12（PKCS12 文件的单行 Base64，别名 mimaji）与 MIMAJI_ANDROID_PASSWORD（密钥库及私钥共用密码）。禁止提交密钥、口令或其编码值。仅授予可信维护者仓库写入权限，保护主分支及工作流变更。
+
+首次在 main 手动运行 Android signed release 验证配置，验证包只保留七天，不上传至发布页。后续在 GitHub 网页或用维护者身份发布正式 Release 时，使用主分支历史中的 v 加 VERSION 标签。流程从该标签编译，检查包名、版本和签名证书，再上传 APK 与独立 SHA-256 文件。仅推标签、预发布、普通推送和拉取请求不会触发正式签名。请勿用默认 GITHUB_TOKEN 创建 Release，该令牌创建的事件通常不会触发其他工作流。已有同名附件不会被覆盖。

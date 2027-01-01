@@ -1,0 +1,101 @@
+name: Android signed release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: >-
+      github.repository == 'yuri95162/mimaji' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        run: |
+          set -eu
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          fi
+          version=$(awk '/^  versionName /{print $2}' Android/native/build.gradle | tr -d "'")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: gradle -p Android/native assembleRelease -x lintVitalRelease --max-workers=3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-input
+          path: Android/native/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-input
+      - name: Sign with the original certificate
+        env:
+          P12: ${{ secrets.MIMAJI_ANDROID_P12 }}
+          STORE_PASS: ${{ secrets.MIMAJI_ANDROID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "$P12" && -n "$STORE_PASS" ]] || { echo 'Missing Android signing secrets'; exit 1; }
+          key=$(mktemp)
+          trap 'rm -- "$key"' EXIT
+          printf %s "$P12" | base64 --decode > "$key"
+          unset P12
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          input=(*-unsigned.apk)
+          test "${#input[@]}" = 1
+          "$tools/aapt" dump badging "${input[0]}" > "$RUNNER_TEMP/badging"
+          head -1 "$RUNNER_TEMP/badging" | grep -F "package: name='cn.mimaji.personal'" | grep -F "versionName='$VERSION'"
+          out="Mimaji-$VERSION.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias mimaji --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --v4-signing-enabled false --out "$out" "${input[0]}"
+          unset STORE_PASS
+          "$tools/apksigner" verify --print-certs "$out" | grep -Fx 'Signer #1 certificate SHA-256 digest: 2989d5a47a6fe100ff13ddd07144e718786b037322afa31acb3b943177d8393b'
+          sha256sum "$out" > "$out.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-android
+          path: |
+            Mimaji-${{ env.VERSION }}.apk
+            Mimaji-${{ env.VERSION }}.apk.sha256
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: github.event_name == 'release'
+    needs: [build, sign]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-android
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -eu
+          sha256sum -c "Mimaji-$VERSION.apk.sha256"
+          gh release upload "$GITHUB_REF_NAME" "Mimaji-$VERSION.apk" "Mimaji-$VERSION.apk.sha256" --repo "$GITHUB_REPOSITORY"
