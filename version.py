@@ -31,6 +31,7 @@ def main():
         "compose.yaml": "image: mimaji:",
         "Dockerfile": 'org.opencontainers.image.version="',
         "README.md": "# 密码集 ",
+        "GUIDE.md": "# 运维手册 · ",
     }
     edits = {}
     for name, marker in markers.items():
@@ -39,7 +40,7 @@ def main():
         if content.count(marker + version) != 1:
             raise SystemExit(f"Expected {marker}{version} once in {name}")
         updated = content.replace(marker + version, marker + new, 1)
-        if name in ("README.md", ".github/workflows/test-115.yml"):
+        if name in ("README.md", "GUIDE.md", ".github/workflows/test-115.yml"):
             # Only change active image, archive and section references.
             for prefix in ("mimaji:", "mimaji-test:", "mimaji-", "mimaji-test-", "## 测试版 ", "## "):
                 updated = updated.replace(prefix + version, prefix + new)

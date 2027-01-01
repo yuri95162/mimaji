@@ -1,4 +1,4 @@
-[2.0.0 双端原生预览版使用和构建指南](../Android/native/README.md)。以下移动端说明适用于 1.x 版本。
+> **当前版本**　请阅读 [Android 与 iOS 原生客户端指南](../Android/native/README.md)。以下为旧版 1.x 存档，不适用于 2.x。
 
 # 密码集 iOS 1.0.4
 
