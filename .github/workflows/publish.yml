@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.repository == 'yuri95162/mimaji' && (github.event_name == 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -25,6 +25,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: 检查待发布源码中的敏感文件和凭据
+        run: bash .github/scripts/check-public.sh
       - name: 只允许发布默认分支当前提交
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

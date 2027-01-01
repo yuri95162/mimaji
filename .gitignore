@@ -99,3 +99,6 @@ inbox-*.bin
 Android/**/build/
 Android/**/.gradle/
 Android/**/.idea/
+
+!/.github/scripts/
+!/.github/scripts/check-public.sh

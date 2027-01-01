@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: 检查待发布源码中的敏感文件和凭据
+        run: bash .github/scripts/check-public.sh
       - id: check
         run: |
           set -eu
