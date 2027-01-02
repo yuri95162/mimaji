@@ -1254,3 +1254,23 @@ func TestAutomaticMailGrant(t *testing.T) {
 	check("POST", setup, testGrant, tag(box), 503)
 	check("GET", "/api/inbox", testGrant, "", 403)
 }
+
+func TestMobileUpdates(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"Mimaji-2.1.9.apk", "Mimaji-2.1.10.apk", "Mimaji-2.1.11-debug.apk", "Mimaji-iOS-2.1.11-unsigned.ipa", "Mimaji-iOS-2.1.12-AutoFill-unsigned.ipa"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(n), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for platform, want := range map[string]string{"android": "Mimaji-2.1.10.apk", "ios": "Mimaji-iOS-2.1.11-unsigned.ipa", "autofill": "Mimaji-iOS-2.1.12-AutoFill-unsigned.ipa"} {
+		get := func(extra string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			mobileUpdate(w, httptest.NewRequest("GET", "/?platform="+platform+extra, nil), dir)
+			return w
+		}
+		var m struct{ Name, Sha256 string }
+		if json.Unmarshal(get("").Body.Bytes(), &m) != nil || m.Name != want || m.Sha256 != fmt.Sprintf("%x", sha256.Sum256([]byte(want))) || get("&download="+want).Body.String() != want || get("&download=../vault").Code != 404 {
+			t.Fatal(platform)
+		}
+	}
+}

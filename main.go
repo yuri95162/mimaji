@@ -413,6 +413,12 @@ func api(w http.ResponseWriter, r *http.Request) {
 		setupMail(w, r, sessions[webKey(sid, r)])
 		return
 	}
+	if r.URL.Path == "/api/mobile-updates" {
+		locked = false
+		mu.Unlock()
+		mobileUpdate(w, r, "/updates")
+		return
+	}
 	if r.URL.Path == "/api/backups" {
 		if r.Method != "GET" {
 			fail(405)
@@ -552,7 +558,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.5", s.Addr)
+	log.Println("Mimaji 1.2.6", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}
@@ -1956,4 +1962,80 @@ func (s *inboxState) removeIDs(ids []int64, label string) int {
 		s.record("清理文件待重试", len(s.retryUnlink))
 	}
 	return 200
+}
+
+// Only serve the newest file for a known client from the read-only mount.
+func mobileUpdate(w http.ResponseWriter, r *http.Request, dir string) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.Method != "GET" {
+		w.WriteHeader(405)
+		return
+	}
+	prefix, suffix := "Mimaji-iOS-", "-unsigned.ipa"
+	switch r.URL.Query().Get("platform") {
+	case "android":
+		prefix, suffix = "Mimaji-", ".apk"
+	case "ios":
+	case "autofill":
+		suffix = "-AutoFill-unsigned.ipa"
+	default:
+		w.WriteHeader(400)
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	name, version, code := "", "", 0
+	for _, entry := range entries {
+		n := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasPrefix(n, prefix) || !strings.HasSuffix(n, suffix) {
+			continue
+		}
+		v := strings.TrimSuffix(strings.TrimPrefix(n, prefix), suffix)
+		var a, b, c int
+		if _, err := fmt.Sscanf(v, "%d.%d.%d", &a, &b, &c); err != nil || a < 1 || a > 999 || b < 0 || b > 99 || c < 0 || c > 99 || fmt.Sprintf("%d.%d.%d", a, b, c) != v {
+			continue
+		}
+		if k := 10000*a + 100*b + c; k > code {
+			name, version, code = n, v, k
+		}
+	}
+	if name == "" {
+		if r.URL.Query().Has("download") {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, "{}")
+		return
+	}
+	f, err := os.Open(filepath.Join(dir, name))
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 128<<20 {
+		w.WriteHeader(503)
+		return
+	}
+	if r.URL.Query().Has("download") {
+		if r.URL.Query().Get("download") != name {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, name, info.ModTime(), f)
+		return
+	}
+	h := sha256.New()
+	if n, err := io.Copy(h, f); err != nil || n != info.Size() {
+		w.WriteHeader(503)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"name": name, "version": version, "code": code, "size": info.Size(), "sha256": fmt.Sprintf("%x", h.Sum(nil))})
 }

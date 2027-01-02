@@ -1,4 +1,4 @@
-# 运维手册 · 1.2.5
+# 运维手册 · 1.2.6
 
 [返回首页](README.md) · [移动端指南](Android/native/README.md) · [安全说明](SECURITY.md)
 
@@ -21,7 +21,7 @@
 在仓库根目录执行以下命令。使用预制部署包时，请直接看下方导入镜像的步骤。
 
 ```sh
-docker build --platform linux/amd64 -t mimaji:1.2.5 .
+docker build --platform linux/amd64 -t mimaji:1.2.6 .
 docker compose up -d
 ```
 
@@ -30,7 +30,7 @@ docker compose up -d
 ## 从旧版更新
 
 1. 在「导入与备份」中下载当前加密备份，再从 NAS 单独备份原有数据。确认旧容器的 /data 使用哪个卷或主机目录。自定义挂载、证书、端口和访问码配置都要保留。
-2. 在线更新可拉取原项目的 latest。离线更新时导入自己导出的镜像 tar，将原项目的 image 设为 `ghcr.io/yuri95162/mimaji:1.2.5`。若按下文为镜像添加了本地短标签，也可使用 `mimaji:1.2.5`。在原项目目录执行 docker compose up -d。图形管理器可在原项目内修改标签并重新创建容器。禁止同时启动两个写同一数据目录的实例。不要删除旧数据卷。
+2. 在线更新可拉取原项目的 latest。离线更新时导入自己导出的镜像 tar，将原项目的 image 设为 `ghcr.io/yuri95162/mimaji:1.2.6`。若按下文为镜像添加了本地短标签，也可使用 `mimaji:1.2.6`。在原项目目录执行 docker compose up -d。图形管理器可在原项目内修改标签并重新创建容器。禁止同时启动两个写同一数据目录的实例。不要删除旧数据卷。
 3. 重新连接时仍使用原有设备访问码和主密码。核对账号后再使用。新版本增加手动图标选择，若用早期版本重新保存数据，选择的图标可能会重置为自动。
 
 ## 快速预览
@@ -42,18 +42,18 @@ docker compose up -d
 在联网电脑上执行以下命令，再将 tar 和校验文件复制到离线设备的 compose.yaml 旁。
 
 ~~~sh
-docker pull --platform linux/amd64 ghcr.io/yuri95162/mimaji:1.2.5
-docker save -o mimaji-1.2.5-linux-amd64.tar ghcr.io/yuri95162/mimaji:1.2.5
-sha256sum mimaji-1.2.5-linux-amd64.tar > image.sha256
+docker pull --platform linux/amd64 ghcr.io/yuri95162/mimaji:1.2.6
+docker save -o mimaji-1.2.6-linux-amd64.tar ghcr.io/yuri95162/mimaji:1.2.6
+sha256sum mimaji-1.2.6-linux-amd64.tar > image.sha256
 ~~~
 
 下面的命令针对首次离线安装，第二步为加载的镜像添加 compose.yaml 使用的短标签。在该目录打开终端，用有 Docker 权限的账号执行以下命令。
 
 ```sh
 sha256sum -c image.sha256
-docker load -i mimaji-1.2.5-linux-amd64.tar
-docker tag ghcr.io/yuri95162/mimaji:1.2.5 mimaji:1.2.5
-docker image inspect mimaji:1.2.5 --format '{{.Os}}/{{.Architecture}}'
+docker load -i mimaji-1.2.6-linux-amd64.tar
+docker tag ghcr.io/yuri95162/mimaji:1.2.6 mimaji:1.2.6
+docker image inspect mimaji:1.2.6 --format '{{.Os}}/{{.Architecture}}'
 docker compose up -d
 docker compose ps
 curl -fsS http://127.0.0.1:17890/healthz
@@ -61,11 +61,11 @@ curl -fsS http://127.0.0.1:17890/healthz
 
 应看到 linux/amd64 和 ok。若 NAS 没有 sha256sum，可使用管理界面的校验工具。若旧版 Compose 不支持 pull_policy，导入镜像后删除 YAML 中这一行再创建项目。
 
-**图形界面**　先在 NAS 容器管理器的本地镜像页导入 tar，将 compose.yaml 的 image 改成 `ghcr.io/yuri95162/mimaji:1.2.5` 后再创建项目。选择“加载镜像”而非“从文件系统导入”。无需额外拉取基础镜像。界面不支持 Compose 时可使用下列等效命令，两种方式选一种。
+**图形界面**　先在 NAS 容器管理器的本地镜像页导入 tar，将 compose.yaml 的 image 改成 `ghcr.io/yuri95162/mimaji:1.2.6` 后再创建项目。选择“加载镜像”而非“从文件系统导入”。无需额外拉取基础镜像。界面不支持 Compose 时可使用下列等效命令，两种方式选一种。
 
 ```sh
 docker volume create mimaji_data
-docker run -d --name mimaji --restart unless-stopped --read-only --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:17890:8080 -v mimaji_data:/data mimaji:1.2.5
+docker run -d --name mimaji --restart unless-stopped --read-only --cap-drop ALL --security-opt no-new-privileges:true -p 127.0.0.1:17890:8080 -v mimaji_data:/data mimaji:1.2.6
 ```
 
 镜像的运行用户为 10001:10001。默认命名卷 mimaji_data 挂载到 /data。若改成主机文件夹，请使用空的专用目录，将写权限授予该 UID 和 GID，勿对整个 NAS 目录递归改权限。一个目录只运行一个实例。不要把数据目录作为网页目录或公共共享目录。容器为最小化镜像，不含 shell、cat 或包管理器。
@@ -151,13 +151,13 @@ NAS 数据卷中的 paired-devices.json 仅存授权校验值，不包含在离�
 - NAS 从该域 mail 子域的 /api/mimaji-inbox 自动补收历史邮件和增量邮件，轮询主域及 ALLOW_DOMAINS 中明确允许的下级域。升级前请核对允许列表，确保这些域均应进入同一归档。每批 10 封，按 ID 递增去重，每封正文保留前 48000 字符。无附件。使用原有 CM_API_BASE 和 CM_PUBLIC_TOKEN，不需要设置 D1。
 - 邮件归档与主密码库分开，使用 NAS 数据目录内独立的 AES-GCM 密钥加密。读取或删除归档同时需要设备会话和库内邮件授权。保护整个数据目录，备份应包含 inbox.key、inbox.cursor 和 inbox-*.bin。删除仅影响 NAS 归档，不删除原邮箱邮件和备份。修改域名或重建队列前需要迁移归档与游标。
 
-## 1.2.5 离线灾备
+## 1.2.6 离线灾备
 
 仅在已停止服务的数据副本或只读一致性快照上运行。使用独立备份口令，建议密码管理器生成并异地保存。命令从标准输入读取口令，不要把密码写进命令行。Linux 上将口令放在仅本人可读且位于数据卷外的文件中。输出目录必须允许 UID 10001 写入。
 
 ~~~sh
-docker run --rm -i --network none --read-only --cap-drop ALL --entrypoint /recovery -v /path/to/snapshot:/data:ro -v /path/to/private-output:/out mimaji-test:1.2.5 backup /data /out/review.mmj < /path/to/private-key-file
-docker run --rm -i --network none --read-only --cap-drop ALL --entrypoint /recovery -v /path/to/private-output:/out mimaji-test:1.2.5 restore /out/review.mmj /out/new-restore < /path/to/private-key-file
+docker run --rm -i --network none --read-only --cap-drop ALL --entrypoint /recovery -v /path/to/snapshot:/data:ro -v /path/to/private-output:/out mimaji-test:1.2.6 backup /data /out/review.mmj < /path/to/private-key-file
+docker run --rm -i --network none --read-only --cap-drop ALL --entrypoint /recovery -v /path/to/private-output:/out mimaji-test:1.2.6 restore /out/review.mmj /out/new-restore < /path/to/private-key-file
 ~~~
 
 归档含 vault.json、历史快照及已有的邮件、归档密钥、日志、游标、删除记录。不含 access.txt、外部 Worker 配对令牌和环境配置。恢复只支持新目录，测试库仍需原主密码，邮件另配相同域名及收件授权。先在隔离环境核对实际可读性。单包上限 512 MiB，使用内存处理，建议至少留出 3 GiB 内存。此格式和网页 JSON 不通用，云盘备份仍只保存密码库。
@@ -170,7 +170,7 @@ docker run --rm -i --network none --read-only --cap-drop ALL --entrypoint /recov
 
 手动配置的 MIMAJI_MAIL_GRANT_SHA256 优先于数据卷文件。已有部署可保持原配置。勿记录代理请求头。此功能保护客户端到 NAS 的邮件访问，邮件域名、上游 Worker 及其服务凭据仍需单独配置。未完成授权时暂停收件并拒绝邮件访问，已归档邮件仍按七天规则清理。
 
-## 1.2.5 测试配置
+## 1.2.6 测试配置
 
 本版单地址取码和详情要求 NAS 已配对，缺少 64 位十六进制服务令牌返回 503。不要把令牌放在网页、查询参数或日志。Worker 需要同步集成 inbox.mjs 的 requireMailAccess，在原有交互式路由前执行下列检查，并覆盖所有别名。仅安装 NAS 镜像无法保护独立的 Worker 网址。
 
@@ -199,7 +199,7 @@ docker compose -p mimaji-review-124 -f compose.test.yaml -f compose.mail.test.ya
 
 独立入口只处理三条受保护的邮件接口，不提供公开网页。单地址只显示最近 50 封，详情也限定在这 50 封之内。仅识别部分带关键词的数字验证码，完整邮件正文按纯文本显示。全域归档仅包含所配置的根域。收件测试须验证 Cloud-Mail 上游支持按收件地址查询。旧站点接口仍需单独接入鉴权或停用。本轮没有修改线上路由。
 
-## 1.2.5 验收注意事项
+## 1.2.6 验收注意事项
 
 默认上传限制仍为 16 MiB。大库需预先设置 MIMAJI_LARGE_VAULT=1，将应用上限提高到 40 MiB，代理也需同步调整。启用前评估设备内存、网络超时和多份历史快照的空间，超过原限制后旧版可能无法再写入。网页分批显示，每页 150 条，手机全选包括当前筛选所有页。移动应用仍需全量解密。
 
@@ -218,7 +218,7 @@ go test -v -run TestSoak main.go main_test.go soak_test.go 使用独立临时目
 - 网页和旧版 Android 导入加密文件时，“同时恢复自动锁定与隐私设置”只会复制这两项偏好，保留当前库的邮件授权。CSV 导入只对活动记录及本次导入的记录去重，已移入回收站的原记录保持不变。
 - 新版恢复工具创建的 .mmj 会保存邮件文件的修改时间。请使用新版工具还原，以保留无有效邮件日期时用于七天清理的归档时间。旧版 .mmj 未记录此时间，这类邮件仍从还原时起计算。
 
-## 1.2.5 自动备份与恢复
+## 1.2.6 自动备份与恢复
 
 生产模板已挂载独立备份卷，默认未启用。设置 MIMAJI_DAILY=1 并重建服务后，确认容器 UID 10001 可写 /backups。先保留原卷，检查备份记录，并在隔离位置验证恢复。不要运行删除卷的清理命令。
 
@@ -234,7 +234,7 @@ iOS 自 2.1.7 起可在设置的自动备份与记录中选择一个可写文件
 
 JSON 文件只包含密码库，使用网页导入加密文件进行合并恢复。完整灾备 .mmj 包含邮件、历史与密码库，仍需手动从已停止服务的副本创建。Windows 工具使用 build-recovery.ps1 在项目根目录构建。将 recovery.exe 和 Mimaji-Recovery.exe 放在同一目录。先校验再恢复至单独位置。NAS 设备访问码和 Worker 配对不在归档内。恢复后在隔离环境核对主密码与内容再迁移。
 
-## 1.2.5 收件箱与历史整理
+## 1.2.6 收件箱与历史整理
 
 删除标记防止上游重发已经删除的邮件，不按七天清除。累计达到 1024 条后，下一次保存时自动将 inbox.history 改为带摘要的差分编码。其后每批删除先同步追加带摘要的 ID，累计 1024 个新标记时再合并写入。恢复需完整保留整个文件。若追加记录损坏，服务将停止读取归档，请保留现场并从完整快照恢复。仍以原子方式替换文件，标记总数随不同 ID 数增长。**回退旧版前**，先完整备份数据卷，再使用新版设置 MIMAJI_LEGACY_HISTORY=1 和原邮件域启动，确认邮件归档正常加载并已转换回含 Deleted 对象的旧格式后再停机回退。旧版无法直接读取压缩标记。请勿删除 inbox.history。
 
@@ -249,3 +249,7 @@ JSON 文件只包含密码库，使用网页导入加密文件进行合并恢复
 - 邮件归档默认上限为 20000 个密文文件和 512 MiB。可将 MIMAJI_MAIL_QUOTA_MIB 设置为正整数。超限会暂停接收，请在网页检查归档用量。此额度不包含日志、快照或临时文件，仍需给数据卷预留空间。
 - 坚果云上传后需要读回权限。读回失败时请先核对云端文件再重试。远端及 iCloud 历史副本需自行管理空间。
 - 图标仅供显示。请根据真实网址核对账号归属。开源分发前需另行核实各品牌图标的来源和授权。
+
+### 可选的手机更新目录
+
+NAS 1.2.6 支持已配对的兼容客户端检查安装文件。仅在需要此功能时，在原服务 volumes 中增加 `- ./updates:/updates:ro`。目录只允许管理员写入，容器用户 10001 需要读取权限。未挂载时不影响密码库同步。请先验证来源和签名，再放入文件。文件名示例为 `Mimaji-2.1.10.apk`、`Mimaji-iOS-2.1.10-unsigned.ipa` 和 `Mimaji-iOS-2.1.10-AutoFill-unsigned.ipa`。公开版手机 2.1.9 不含该入口。
