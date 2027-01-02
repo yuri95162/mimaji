@@ -557,7 +557,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.11",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.12",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -1351,6 +1351,8 @@ open class Main:ComponentActivity(){
    }
   }
  }
+ private var cachedUpdate:JSONObject?=null
+ private var updateTime=0L
  @Composable private fun MobileUpdate(){
   val scope=rememberCoroutineScope()
   var status by remember{mutableStateOf("")}
@@ -1363,11 +1365,21 @@ open class Main:ComponentActivity(){
    setRequestProperty("User-Agent","Mimaji-Android")
   }
   val pm=packageManager
-  Option("RefreshCw","检查更新",0xff347ef6){
+  val home="https://github.com/$repo"
+  var page by remember{mutableStateOf(home+"/releases/latest")}
+  var notes by remember{mutableStateOf("")}
+  var latest by remember{mutableStateOf("")}
+  var showing by remember{mutableStateOf(false)}
+  var checkedAt by remember{mutableStateOf(0L)}
+  val installed=remember{pm.getPackageInfo(packageName,0).versionName.orEmpty()}
+  fun browse(url:String){
+   runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{message="没有可用的浏览器"}
+  }
+  fun refresh(auto:Boolean=false){
    if(!busy)scope.launch{
-    busy=true;status="正在检查版本…";pending=null
+    busy=true;status="正在检查版本…";pending=null;notes="";latest=""
     try{
-     val meta=withContext(Dispatchers.IO){
+     val meta=cachedUpdate?.takeIf{auto && System.currentTimeMillis()-updateTime in 0L..1800000L} ?: withContext(Dispatchers.IO){
       val c=connection("https://api.github.com/repos/$repo/releases/latest")
       try{
        check(c.responseCode==200)
@@ -1381,26 +1393,64 @@ open class Main:ComponentActivity(){
        val v=checkNotNull(pattern.matchEntire(name)).groupValues.drop(1)
        val digest=asset.getString("digest")
        check(digest.matches(Regex("sha256:[a-f0-9]{64}")))
-       asset.put("version",v.joinToString(".")).put("code",10000*v[0].toInt()+100*v[1].toInt()+v[2].toInt()).put("sha256",digest.substringAfter(":")).put("url",releaseRoot+tag+"/"+name)
+       asset.put("notes",release.optString("body").take(4000)).put("tag",tag).put("version",v.joinToString(".")).put("code",10000*v[0].toInt()+100*v[1].toInt()+v[2].toInt()).put("sha256",digest.substringAfter(":")).put("url",releaseRoot+tag+"/"+name)
       }finally{c.disconnect()}
      }
+     if(meta!==cachedUpdate){cachedUpdate=meta;updateTime=System.currentTimeMillis()}
      val current=pm.getPackageInfo(packageName,0).longVersionCode
+     latest=meta.getString("version");notes=meta.optString("notes")
+     page=home+"/releases/tag/"+meta.getString("tag")
+     checkedAt=updateTime
      status=when{
-      !meta.has("code")->"服务器还没有提供安装文件"
       meta.getLong("code")<=current->"已是最新版本"
-      else->{pending=meta;"发现新版本 "+meta.getString("version")+"，下载后由系统确认安装。"}
+      else->{pending=meta;"下载后将核对签名，再由系统确认安装。"}
      }
     }catch(e:CancellationException){throw e}
     catch(_:Exception){status="检查失败，请检查 GitHub 连接或稍后重试"}
     finally{busy=false}
    }
   }
-  if(status.isNotEmpty())AlertDialog(onDismissRequest={if(!busy)status=""},title={Text("版本更新")},text={Text(status)},
-   dismissButton={if(!busy&&pending!=null)TextButton(onClick={status=""}){Text("稍后")}},
-   confirmButton={
+  LaunchedEffect(Unit){refresh(true)}
+  Panel{
+   Row(Modifier.fillMaxWidth().clickable{
+    showing=true
+    if(!busy&&(latest.isEmpty()||System.currentTimeMillis()-checkedAt>60000))refresh()
+   }.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Box(Modifier.size(32.dp).background(Color(0xff347ef6),RoundedCornerShape(10.dp)),contentAlignment=Alignment.Center){Glyph("ArrowDownToLine",19,Color.White)}
+    Text("检查更新",Modifier.weight(1f))
+    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+    else if(pending!=null)Text("v"+latest,Modifier.background(Color(0x1aef4444),CircleShape).padding(horizontal=10.dp,vertical=3.dp),color=Color(0xffef5350),fontWeight=FontWeight.Bold,fontSize=14.sp)
+    else Text("v"+installed,color=subdued,fontSize=14.sp)
+    Glyph("ChevronRight",17,subdued)
+   }
+   DividerLine(60)
+   Row(Modifier.fillMaxWidth().clickable{browse(home)}.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    Image(image("github"),null,Modifier.size(32.dp).background(Color.White,CircleShape))
+    Column(Modifier.weight(1f)){Text("GitHub");Text("github.com/"+repo,color=subdued,fontSize=13.sp)}
+    Glyph("ChevronRight",17,subdued)
+   }
+  }
+  if(showing)ModalBottomSheet(onDismissRequest={showing=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
+   Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
     val meta=pending
-    if(!busy&&meta==null)TextButton(onClick={status=""}){Text("知道了")}
-    if(!busy&&meta!=null)TextButton(onClick={
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text(if(meta==null)"检查更新" else "发现新版本 v"+latest,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.Bold)
+     TextButton(onClick={showing=false}){Text("关闭")}
+    }
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("当前 v"+installed,color=subdued,fontSize=14.sp)
+     if(latest.isNotEmpty())Text("  →  v"+latest,color=accent,fontSize=14.sp,fontWeight=FontWeight.Bold)
+     Spacer(Modifier.weight(1f))
+     if(meta!=null)Text("%.1f MB".format(meta.getLong("size")/1000000.0),fontSize=13.sp,color=subdued)
+    }
+    Text(status,color=subdued,fontSize=14.sp)
+    if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+    if(notes.isNotBlank())Text(notes,Modifier.fillMaxWidth().background(subdued.copy(alpha=.08f),RoundedCornerShape(14.dp)).padding(14.dp),fontSize=14.sp,lineHeight=22.sp)
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     OutlinedButton(onClick={browse(home)}){Text("GitHub")}
+     OutlinedButton(onClick={browse(page)}){Text("发布页")}
+     if(!busy&&meta==null)Button(onClick={refresh()}){Text("重新检查")}
+     if(!busy&&meta!=null)Button(onClick={
      if(!pm.canRequestPackageInstalls()){
       status="请允许密码集安装应用，返回后再点下载更新。"
       runCatching{startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))}
@@ -1445,13 +1495,15 @@ open class Main:ComponentActivity(){
        check(origin==host&&session==sid&&db!=null)
        val uri=androidx.core.content.FileProvider.getUriForFile(this@Main,packageName+".updates",apk)
        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-       status=""
+       showing=false;status="已交给系统安装器"
       }catch(e:CancellationException){throw e}
       catch(_:Exception){pending=null;status="下载或签名校验失败，已停止安装。请检查网络和安装文件。"}
       finally{busy=false}
      }
-    }){Text("下载更新")}
-   })
+    }){Text("下载 APK")}
+    }
+   }
+  }
  }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
   var report by remember(host){mutableStateOf("")}
@@ -1544,11 +1596,11 @@ open class Main:ComponentActivity(){
     }
     DividerLine(60);Option("Trash2","回收站  ·  $deleted",0xff64748b){open("回收站")}
     DividerLine(60);Option("History","活动日志",0xff079884){log=true}
-    DividerLine(60);MobileUpdate()
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
+   MobileUpdate()
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.11",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.12",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

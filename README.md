@@ -1,13 +1,6 @@
 <p align="center"><img src="public/logo.svg" width="84" alt="密码集图标"></p>
 
-在手机「设置 → 检查更新」中直接读取 GitHub 公开发行版，无需 GitHub 令牌或 NAS 更新目录。旧版手机首次请手动安装对应文件。手机端版本取自附件名，NAS 版本取自发布标签。
-
-- Android 下载 APK 后核对 SHA-256、应用标识、版本和原签名，交给系统确认安装。
-- iOS 选择普通版或 AutoFill 版。IPA 未签名，请使用原账号和应用标识重新签名覆盖安装。
-- NAS / 网页端沿用原有数据卷及部署配置。已运行 NAS 1.2.5 或 1.2.6 的用户无需为手机检查更新而升级 NAS。
-
-升级前请备份加密库，勿卸载原应用。GitHub 不可用时仍可使用原 NAS 同步。
-# 密码集 1.2.7 · Mimaji
+# 密码集 1.2.8 · Mimaji
 
 把个人密码库放在自己的 NAS 上。在电脑浏览器里整理账号，在 Android 和 iPhone 上查看、生成和填充密码。三端同步同一份加密库，邮件收件箱可按需启用。
 
@@ -16,6 +9,8 @@
 [![Android 签名](https://github.com/yuri95162/mimaji/actions/workflows/android-release.yml/badge.svg)](https://github.com/yuri95162/mimaji/actions/workflows/android-release.yml)
 
 **[下载正式版](https://github.com/yuri95162/mimaji/releases/latest) · [部署与恢复](GUIDE.md) · [手机端指南](Android/native/README.md) · [更新记录](CHANGELOG.md) · [安全说明](SECURITY.md)**
+
+进入手机设置可查看新版提示、文件大小与发布说明，并直达 GitHub。2.1.10 首次请手动覆盖安装，无需升级 NAS。
 
 ## 选择你的设备
 
@@ -36,7 +31,7 @@
 
 ## 首次部署
 
-在装有 Docker Compose 的 NAS 上新建项目目录，下载 [compose.ghcr.yaml](compose.ghcr.yaml) 后执行以下命令。默认跟踪 latest，需要固定版本时将 image 改为 `ghcr.io/yuri95162/mimaji:1.2.7`。
+在装有 Docker Compose 的 NAS 上新建项目目录，下载 [compose.ghcr.yaml](compose.ghcr.yaml) 后执行以下命令。默认跟踪 latest，需要固定版本时将 image 改为 `ghcr.io/yuri95162/mimaji:1.2.8`。
 
 ~~~sh
 docker compose -f compose.ghcr.yaml pull

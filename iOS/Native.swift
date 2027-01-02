@@ -353,7 +353,6 @@ struct NativeLibrary:View {
  @State private var logs=false
  @State private var organize=false
  @State private var groupManager=false
- @State private var updateOpen=false
  @State private var dav=false
  @State private var backupPanel=false
  @State private var folderStatus=""
@@ -717,12 +716,11 @@ struct NativeLibrary:View {
     Divider().padding(.leading,44)
     Button{logs=true}label:{option("list.bullet.rectangle",.teal,"活动日志","本机与收件")}
     Divider().padding(.leading,44)
-    Button{updateOpen=true}label:{option("arrow.down.circle",blue,"检查更新")}
-    Divider().padding(.leading,44)
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
+   MobileUpdateView()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.11").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.12").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -780,7 +778,6 @@ struct NativeLibrary:View {
    Button("取消",role:.cancel){}
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
   .sheet(isPresented:$groupManager){GroupManager{filter="全部";query=""}}
-  .sheet(isPresented:$updateOpen){MobileUpdateView()}
   .sheet(isPresented:$organize){OrganizePanel(){filter="全部";query=""}}
   .sheet(isPresented:$dav){CloudPanel()}
   .sheet(isPresented:$backupPanel){
@@ -1769,7 +1766,6 @@ struct AutoBackupPanel:View{
 
 private struct MobileUpdateView:View {
  @EnvironmentObject var v:Vault
- @Environment(\.dismiss) var dismiss
  @State private var status="正在检查版本…"
  @State private var available:Release?
  @State private var file:URL?
@@ -1781,6 +1777,7 @@ private struct MobileUpdateView:View {
  }
  private struct Feed:Decodable{
   struct Asset:Decodable{let name:String;let digest:String?;let size:Int}
+  let body:String?
   let tag_name:String
   let assets:[Asset]
  }
@@ -1794,24 +1791,24 @@ private struct MobileUpdateView:View {
   guard (response as? HTTPURLResponse)?.statusCode==200 else{throw Issue("GitHub 下载失败")}
   return data
  }
- private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.11"}
- var body:some View{
-  NavigationStack{
-   Form{
-    Section("当前版本"){Text(current+(v.hasProvider ? " · 自动填充版":" · 普通版"))}
-    Section{
-     Text(status)
-     if let file=file{
-      ShareLink(item:file){Label("存储到文件或交给签名工具",systemImage:"square.and.arrow.up")}
-     }else if available != nil && !downloading{
-      Button("下载更新"){downloading=true}
-     }
-    }footer:{Text("侧载版需要用原签名工具、相同账号和应用标识覆盖安装。请提前备份，不要卸载旧版。")}
-   }.navigationTitle("检查更新").navigationBarTitleDisplayMode(.inline)
-    .toolbar{Button("完成"){dismiss()}}
-    .task{
+ private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.12"}
+ @State private var showing=false
+ @State private var checking=false
+ @State private var notes=""
+ @State private var page="https://github.com/yuri95162/mimaji/releases/latest"
+ @State private var latest=""
+ @State private var lastCheck=Date.distantPast
+ private let repo=URL(string:"https://github.com/yuri95162/mimaji")!
+ @MainActor private static var cachedFeed:(date:Date,data:Data)?
+ @MainActor private func refresh() async {
+  guard !checking && !downloading else{return}
+  checking=true
+  defer{checking=false}
+  status="正在检查版本…";file=nil;available=nil;notes="";latest=""
      do{
-      let data=try await fetch(URL(string:"https://api.github.com/repos/yuri95162/mimaji/releases/latest")!)
+      let data:Data
+      if let saved=Self.cachedFeed,Date().timeIntervalSince(saved.date)<1800 && !showing{data=saved.data}
+      else{data=try await fetch(URL(string:"https://api.github.com/repos/yuri95162/mimaji/releases/latest")!)}
       let feed=try JSONDecoder().decode(Feed.self,from:data)
       let suffix=v.hasProvider ? "-AutoFill-unsigned.ipa":"-unsigned.ipa"
       let matches=feed.assets.filter{$0.name.hasPrefix("Mimaji-iOS-") && $0.name.hasSuffix(suffix) && $0.name.contains("-AutoFill-")==v.hasProvider}
@@ -1823,11 +1820,82 @@ private struct MobileUpdateView:View {
       guard version.range(of:"^[0-9]{1,3}[.][0-9]{1,2}[.][0-9]{1,2}$",options:.regularExpression) != nil,
        let url=URL(string:"https://github.com/yuri95162/mimaji/releases/download/"+feed.tag_name+"/"+asset.name) else{throw Issue("版本信息无效")}
       let item=Release(version:version,name:asset.name,sha256:String(digest.dropFirst(7)),size:asset.size,url:url)
+      try Task.checkCancellation()
+      latest=version;page=repo.absoluteString+"/releases/tag/"+feed.tag_name
+      notes=String((feed.body ?? "").prefix(4000))
+      if showing || Self.cachedFeed?.data != data || Date().timeIntervalSince(Self.cachedFeed?.date ?? .distantPast)>=1800{Self.cachedFeed=(Date(),data)}
+      lastCheck=Self.cachedFeed?.date ?? .distantPast
       if current.compare(item.version,options:.numeric) == .orderedAscending{
-       available=item;status="发现新版本 "+item.version
+       available=item;status="可下载更新，完成后请使用原签名工具覆盖安装。"
       }else{status="已是最新版本"}
      }catch{status="检查失败，请检查 GitHub 连接或稍后重试"}
+ }
+ var body:some View{
+  VStack(spacing:0){
+   Button{
+    showing=true
+    if !checking && (latest.isEmpty || Date().timeIntervalSince(lastCheck)>60){Task{await refresh()}}
+   }label:{
+    HStack(spacing:12){
+     SymbolTile(name:"arrow.down.to.line",color:.blue)
+     Text("检查更新").foregroundColor(.primary)
+     Spacer()
+     if checking{ProgressView()}else if let item=available{
+      Text("v"+item.version).font(.subheadline.bold()).foregroundColor(.red).padding(.horizontal,10).padding(.vertical,4).background(Color.red.opacity(0.09),in:Capsule())
+     }else{Text("v"+current).font(.subheadline).foregroundColor(.secondary)}
+     Image(systemName:"chevron.right").font(.caption.bold()).foregroundColor(.secondary)
+    }.frame(minHeight:56).contentShape(Rectangle())
+   }
+   Divider().padding(.leading,44)
+   Link(destination:repo){
+    HStack(spacing:12){
+     if let encoded=Marks.raw["github"]?.last,let bytes=Data(base64Encoded:encoded),let icon=UIImage(data:bytes){
+      Image(uiImage:icon).resizable().scaledToFit().frame(width:32,height:32).background(Color.white,in:Circle())
+     }else{SymbolTile(name:"chevron.left.forwardslash.chevron.right",color:.blue)}
+     VStack(alignment:.leading,spacing:3){
+      Text("GitHub").foregroundColor(.primary)
+      Text("github.com/yuri95162/mimaji").font(.caption).foregroundColor(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+     }
+     Spacer()
+     Image(systemName:"chevron.right").font(.caption.bold()).foregroundColor(.secondary)
+    }.frame(minHeight:66).contentShape(Rectangle())
+   }
+  }.padding(.horizontal,16).panel()
+   .task{if Date().timeIntervalSince(lastCheck)>1800{await refresh()}}
+   .sheet(isPresented:$showing){details.presentationDetents([.medium,.large]).presentationDragIndicator(.visible).interactiveDismissDisabled(downloading)}
+ }
+ private var details:some View{
+  VStack(alignment:.leading,spacing:14){
+   HStack{
+    Text(available.map{"发现新版本 v"+$0.version} ?? "检查更新").font(.headline)
+    Spacer()
+    Button("关闭"){showing=false}.disabled(downloading)
+   }
+   HStack(spacing:6){
+    Text("当前 v"+current)
+    Text(v.hasProvider ? "自动填充版":"普通版")
+    if !latest.isEmpty{Image(systemName:"arrow.right");Text("v"+latest).foregroundColor(.blue)}
+    Spacer()
+    if let item=available{Text(String(format:"%.1f MB",Double(item.size)/1000000)).foregroundColor(.secondary)}
+   }.font(.caption.weight(.medium)).minimumScaleFactor(0.75)
+   HStack{if checking || downloading{ProgressView()};Text(status).font(.subheadline).foregroundColor(.secondary)}
+   ScrollView{
+    Text(notes.isEmpty ? "更新来自 GitHub Releases。请先备份密码库，保留原应用和签名账号。" : notes)
+     .font(.subheadline).lineSpacing(4).frame(maxWidth:.infinity,alignment:.leading).padding(14)
+   }.background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
+   HStack(spacing:12){
+    Link("GitHub",destination:repo)
+    Link("发布页",destination:URL(string:page)!)
+    Spacer()
+    if let file=file{
+     ShareLink(item:file){Text("分享 IPA")}.buttonStyle(.borderedProminent)
+    }else if available != nil{
+     Button("下载 IPA"){downloading=true}.buttonStyle(.borderedProminent).disabled(downloading)
+    }else{
+     Button("重新检查"){Task{await refresh()}}.buttonStyle(.borderedProminent).disabled(checking)
     }
+   }.buttonStyle(.bordered).font(.subheadline.weight(.medium)).minimumScaleFactor(0.8)
+  }.padding(20).padding(.top,8)
     .task(id:downloading){
      guard downloading,let item=available else{return}
      status="正在下载并校验…"
@@ -1842,6 +1910,5 @@ private struct MobileUpdateView:View {
      }catch{status="下载或校验失败，请重新检查更新"}
      downloading=false
     }
-  }
  }
 }
