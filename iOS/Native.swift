@@ -353,6 +353,7 @@ struct NativeLibrary:View {
  @State private var logs=false
  @State private var organize=false
  @State private var groupManager=false
+ @State private var updateOpen=false
  @State private var dav=false
  @State private var backupPanel=false
  @State private var folderStatus=""
@@ -716,10 +717,12 @@ struct NativeLibrary:View {
     Divider().padding(.leading,44)
     Button{logs=true}label:{option("list.bullet.rectangle",.teal,"活动日志","本机与收件")}
     Divider().padding(.leading,44)
+    Button{updateOpen=true}label:{option("arrow.down.circle",blue,"检查更新")}
+    Divider().padding(.leading,44)
     Button{v.manage=true;v.lock()}label:{option("externaldrive",blue,"管理服务器","先锁定")}
    }.padding(.horizontal,16).panel()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.9").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.11").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -777,6 +780,7 @@ struct NativeLibrary:View {
    Button("取消",role:.cancel){}
   }message:{Text("当前密码库中的记录无法恢复，历史备份可能仍保留副本。")}
   .sheet(isPresented:$groupManager){GroupManager{filter="全部";query=""}}
+  .sheet(isPresented:$updateOpen){MobileUpdateView()}
   .sheet(isPresented:$organize){OrganizePanel(){filter="全部";query=""}}
   .sheet(isPresented:$dav){CloudPanel()}
   .sheet(isPresented:$backupPanel){
@@ -1759,6 +1763,85 @@ struct AutoBackupPanel:View{
      report=lines.joined(separator:"\n\n")
     }catch{report="无法读取备份状态，请检查连接或 NAS 版本"}
    }
+  }
+ }
+}
+
+private struct MobileUpdateView:View {
+ @EnvironmentObject var v:Vault
+ @Environment(\.dismiss) var dismiss
+ @State private var status="正在检查版本…"
+ @State private var available:Release?
+ @State private var file:URL?
+ @State private var downloading=false
+ private struct Release {
+  let version,name,sha256:String
+  let size:Int
+  let url:URL
+ }
+ private struct Feed:Decodable{
+  struct Asset:Decodable{let name:String;let digest:String?;let size:Int}
+  let tag_name:String
+  let assets:[Asset]
+ }
+ private func fetch(_ url:URL) async throws -> Data{
+  let config=URLSessionConfiguration.ephemeral
+  config.httpShouldSetCookies=false
+  config.urlCredentialStorage=nil
+  let session=URLSession(configuration:config)
+  defer{session.finishTasksAndInvalidate()}
+  let (data,response)=try await session.data(from:url)
+  guard (response as? HTTPURLResponse)?.statusCode==200 else{throw Issue("GitHub 下载失败")}
+  return data
+ }
+ private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.11"}
+ var body:some View{
+  NavigationStack{
+   Form{
+    Section("当前版本"){Text(current+(v.hasProvider ? " · 自动填充版":" · 普通版"))}
+    Section{
+     Text(status)
+     if let file=file{
+      ShareLink(item:file){Label("存储到文件或交给签名工具",systemImage:"square.and.arrow.up")}
+     }else if available != nil && !downloading{
+      Button("下载更新"){downloading=true}
+     }
+    }footer:{Text("侧载版需要用原签名工具、相同账号和应用标识覆盖安装。请提前备份，不要卸载旧版。")}
+   }.navigationTitle("检查更新").navigationBarTitleDisplayMode(.inline)
+    .toolbar{Button("完成"){dismiss()}}
+    .task{
+     do{
+      let data=try await fetch(URL(string:"https://api.github.com/repos/yuri95162/mimaji/releases/latest")!)
+      let feed=try JSONDecoder().decode(Feed.self,from:data)
+      let suffix=v.hasProvider ? "-AutoFill-unsigned.ipa":"-unsigned.ipa"
+      let matches=feed.assets.filter{$0.name.hasPrefix("Mimaji-iOS-") && $0.name.hasSuffix(suffix) && $0.name.contains("-AutoFill-")==v.hasProvider}
+      guard feed.tag_name.range(of:"^v[0-9]+[.][0-9]+[.][0-9]+$",options:.regularExpression) != nil,
+       matches.count==1,let asset=matches.first,let digest=asset.digest,
+       digest.range(of:"^sha256:[0-9a-f]{64}$",options:.regularExpression) != nil,
+       (1...134217728).contains(asset.size) else{throw Issue("安装文件信息无效")}
+      let version=String(asset.name.dropFirst("Mimaji-iOS-".count).dropLast(suffix.count))
+      guard version.range(of:"^[0-9]{1,3}[.][0-9]{1,2}[.][0-9]{1,2}$",options:.regularExpression) != nil,
+       let url=URL(string:"https://github.com/yuri95162/mimaji/releases/download/"+feed.tag_name+"/"+asset.name) else{throw Issue("版本信息无效")}
+      let item=Release(version:version,name:asset.name,sha256:String(digest.dropFirst(7)),size:asset.size,url:url)
+      if current.compare(item.version,options:.numeric) == .orderedAscending{
+       available=item;status="发现新版本 "+item.version
+      }else{status="已是最新版本"}
+     }catch{status="检查失败，请检查 GitHub 连接或稍后重试"}
+    }
+    .task(id:downloading){
+     guard downloading,let item=available else{return}
+     status="正在下载并校验…"
+     do{
+      let origin=v.host
+      let data=try await fetch(item.url)
+      try Task.checkCancellation()
+      guard v.open,origin==v.host,data.count==item.size,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==item.sha256 else{throw Issue("校验失败")}
+      let url=FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
+      try data.write(to:url,options:[.atomic,.completeFileProtection])
+      file=url;status="下载完成，已校验文件。请继续签名安装。"
+     }catch{status="下载或校验失败，请重新检查更新"}
+     downloading=false
+    }
   }
  }
 }

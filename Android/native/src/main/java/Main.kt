@@ -557,7 +557,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.9",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.11",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -1351,6 +1351,108 @@ open class Main:ComponentActivity(){
    }
   }
  }
+ @Composable private fun MobileUpdate(){
+  val scope=rememberCoroutineScope()
+  var status by remember{mutableStateOf("")}
+  var busy by remember{mutableStateOf(false)}
+  var pending by remember{mutableStateOf<JSONObject?>(null)}
+  val repo="yuri95162/mimaji"
+  val releaseRoot="https://github.com/$repo/releases/download/"
+  fun connection(address:String):HttpsURLConnection=(URL(address).openConnection() as HttpsURLConnection).apply{
+   useCaches=false;connectTimeout=12000;readTimeout=30000
+   setRequestProperty("User-Agent","Mimaji-Android")
+  }
+  val pm=packageManager
+  Option("RefreshCw","检查更新",0xff347ef6){
+   if(!busy)scope.launch{
+    busy=true;status="正在检查版本…";pending=null
+    try{
+     val meta=withContext(Dispatchers.IO){
+      val c=connection("https://api.github.com/repos/$repo/releases/latest")
+      try{
+       check(c.responseCode==200)
+       val release=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+       val tag=release.getString("tag_name")
+       check(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
+       val assets=release.getJSONArray("assets")
+       val pattern=Regex("Mimaji-([0-9]{1,3})[.]([0-9]{1,2})[.]([0-9]{1,2})[.]apk")
+       val asset=(0 until assets.length()).map{assets.getJSONObject(it)}.single{pattern.matches(it.getString("name"))}
+       val name=asset.getString("name")
+       val v=checkNotNull(pattern.matchEntire(name)).groupValues.drop(1)
+       val digest=asset.getString("digest")
+       check(digest.matches(Regex("sha256:[a-f0-9]{64}")))
+       asset.put("version",v.joinToString(".")).put("code",10000*v[0].toInt()+100*v[1].toInt()+v[2].toInt()).put("sha256",digest.substringAfter(":")).put("url",releaseRoot+tag+"/"+name)
+      }finally{c.disconnect()}
+     }
+     val current=pm.getPackageInfo(packageName,0).longVersionCode
+     status=when{
+      !meta.has("code")->"服务器还没有提供安装文件"
+      meta.getLong("code")<=current->"已是最新版本"
+      else->{pending=meta;"发现新版本 "+meta.getString("version")+"，下载后由系统确认安装。"}
+     }
+    }catch(e:CancellationException){throw e}
+    catch(_:Exception){status="检查失败，请检查 GitHub 连接或稍后重试"}
+    finally{busy=false}
+   }
+  }
+  if(status.isNotEmpty())AlertDialog(onDismissRequest={if(!busy)status=""},title={Text("版本更新")},text={Text(status)},
+   dismissButton={if(!busy&&pending!=null)TextButton(onClick={status=""}){Text("稍后")}},
+   confirmButton={
+    val meta=pending
+    if(!busy&&meta==null)TextButton(onClick={status=""}){Text("知道了")}
+    if(!busy&&meta!=null)TextButton(onClick={
+     if(!pm.canRequestPackageInstalls()){
+      status="请允许密码集安装应用，返回后再点下载更新。"
+      runCatching{startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))}
+     }else scope.launch{
+      busy=true;status="正在下载并校验签名…"
+      val origin=host
+      val sid=session
+      try{
+       val apk=withContext(Dispatchers.IO){
+        val version=meta.getString("version")
+        val size=meta.getLong("size")
+        check(version.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))&&size in 1L..134217728L)
+        val dir=java.io.File(cacheDir,"updates")
+        dir.mkdirs()
+        val file=java.io.File(dir,"Mimaji-$version.apk")
+        val c=connection(meta.getString("url"))
+        try{
+         c.instanceFollowRedirects=true
+         check(c.responseCode==200)
+         val hash=java.security.MessageDigest.getInstance("SHA-256")
+         var count=0L
+         c.inputStream.use{input->file.outputStream().use{out->
+          val buf=ByteArray(65536)
+          while(true){
+           ensureActive()
+           val n=input.read(buf)
+           if(n<0)break
+           count+=n;check(count<=size);hash.update(buf,0,n);out.write(buf,0,n)
+          }
+         }}
+         check(count==size&&hash.digest().joinToString(""){"%02x".format(it)}==meta.getString("sha256"))
+         val flags=android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+         val installed=pm.getPackageInfo(packageName,flags)
+         val info=checkNotNull(pm.getPackageArchiveInfo(file.path,flags))
+         check(info.packageName==packageName&&info.versionName==version&&info.longVersionCode==meta.getLong("code")&&info.longVersionCode>installed.longVersionCode)
+         val signed=checkNotNull(installed.signingInfo).apkContentsSigners
+         check(signed.isNotEmpty()&&signed.toSet()==checkNotNull(info.signingInfo).apkContentsSigners.toSet())
+         dir.listFiles()?.filter{it!=file&&it.extension=="apk"}?.forEach{it.delete()}
+         file
+        }catch(e:Exception){file.delete();throw e}finally{c.disconnect()}
+       }
+       check(origin==host&&session==sid&&db!=null)
+       val uri=androidx.core.content.FileProvider.getUriForFile(this@Main,packageName+".updates",apk)
+       startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+       status=""
+      }catch(e:CancellationException){throw e}
+      catch(_:Exception){pending=null;status="下载或签名校验失败，已停止安装。请检查网络和安装文件。"}
+      finally{busy=false}
+     }
+    }){Text("下载更新")}
+   })
+ }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
   var report by remember(host){mutableStateOf("")}
   var reportOpen by remember{mutableStateOf(false)}
@@ -1442,10 +1544,11 @@ open class Main:ComponentActivity(){
     }
     DividerLine(60);Option("Trash2","回收站  ·  $deleted",0xff64748b){open("回收站")}
     DividerLine(60);Option("History","活动日志",0xff079884){log=true}
+    DividerLine(60);MobileUpdate()
     DividerLine(60);Option("Server","管理服务器",0xff2563cc){manage=true;lock()}
    }
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.9",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.11",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

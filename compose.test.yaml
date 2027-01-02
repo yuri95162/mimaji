@@ -1,6 +1,6 @@
 services:
   mimaji:
-    image: mimaji-test:1.2.6
+    image: mimaji-test:1.2.7
     platform: linux/amd64
     pull_policy: never
     container_name: mimaji-review-124

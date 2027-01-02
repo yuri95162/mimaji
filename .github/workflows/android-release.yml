@@ -3,6 +3,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish_mobile:
+        type: boolean
+        default: false
+        description: Publish both mobile builds for the current NAS tag
 permissions:
   contents: read
 jobs:
@@ -103,3 +108,50 @@ jobs:
           set -eu
           sha256sum -c "Mimaji-$VERSION.apk.sha256"
           gh release upload "$GITHUB_REF_NAME" "Mimaji-$VERSION.apk" "Mimaji-$VERSION.apk.sha256" --repo "$GITHUB_REPOSITORY"
+  ios:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_mobile && github.ref == 'refs/heads/main' && github.repository == 'yuri95162/mimaji'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cd iOS && bash build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-release
+          path: iOS/*.ipa
+          if-no-files-found: error
+  mobile:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_mobile
+    needs: [build, sign, ios]
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-android
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ios-release
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$(cat VERSION)"
+          test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          test "$(gh run list -w publish.yml --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')" = success
+          cd dist
+          sha256sum -c "Mimaji-$VERSION.apk.sha256"
+          for ipa in "Mimaji-iOS-$VERSION-unsigned.ipa" "Mimaji-iOS-$VERSION-AutoFill-unsigned.ipa"; do unzip -tq "$ipa"; done
+          sha256sum *.apk *.ipa > SHA256SUMS.txt
+          gh release create "$tag" --verify-tag --latest --title "密码集 ${tag#v} · Android / iOS $VERSION" --notes-file ../RELEASE.md *.apk *.ipa SHA256SUMS.txt
