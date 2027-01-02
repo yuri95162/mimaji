@@ -78,7 +78,41 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  private var key=Data()
  @Published var activeBackups=Set<String>()
  private var generation=0
- private let session=URLSession(configuration:.default,delegate:NoRedirect(),delegateQueue:nil)
+ private let session=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+ @Published private(set) var syncProblem=""
+ @Published private(set) var reconnecting=false
+ func explain(_ error:Error)->String{
+  if error is DecodingError{return "服务响应格式异常，请检查代理和服务版本"}
+  guard let e=error as? URLError else{return error.localizedDescription}
+  let reason:String
+  switch e.code{
+  case .cannotFindHost,.dnsLookupFailed:reason="域名解析失败，请检查 MagicDNS 和分流"
+  case .timedOut:reason="连接超时，请检查 Tailscale 路由"
+  case .cannotConnectToHost:reason="无法连接服务器，请检查端口和分流"
+  case .networkConnectionLost:reason="网络连接中断，请检查 VPN 路由"
+  case .notConnectedToInternet:reason="网络不可用"
+  case .secureConnectionFailed,.serverCertificateUntrusted,.serverCertificateHasBadDate,.serverCertificateHasUnknownRoot,.serverCertificateNotYetValid:reason="HTTPS 校验失败，请检查证书和代理解密"
+  default:reason="网络请求失败"
+  }
+  return reason+" ("+String(e.code.rawValue)+")"
+ }
+ private func readNAS(_ request:URLRequest) async throws -> (Data,URLResponse){
+  let initial=generation,server=host
+  do{return try await session.data(for:request)}
+  catch let e as URLError{
+   guard [.cannotFindHost,.dnsLookupFailed,.timedOut,.cannotConnectToHost,.networkConnectionLost,.notConnectedToInternet].contains(e.code) else{throw e}
+   let vault=request.url?.path=="/api/vault"
+   if vault{reconnecting=true}
+   defer{if vault{reconnecting=false}}
+   try await Task.sleep(nanoseconds:800_000_000)
+   guard generation==initial,server==host else{throw CancellationError()}
+   // Use a fresh connection after a VPN route change. Never follow redirects.
+   let fresh=URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
+   defer{fresh.finishTasksAndInvalidate()}
+   var retry=request;retry.timeoutInterval=8
+   return try await fresh.data(for:retry)
+  }
+ }
  var manage=false
  @Published var writing=false
  @Published var shown=false
@@ -164,7 +198,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   SecItemDelete(pairingQuery as CFDictionary)
   _=davClear()
   stopSharing()
-  pending=nil;events=[];lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
+  pending=nil;events=[];syncProblem="";lastSync=nil;conflict=false;lock(); Quick.forget(); snapshot=nil;online=false;needsCode=false
   try? FileManager.default.removeItem(at:Snapshot.file)
   HTTPCookieStorage.shared.cookies?.forEach{HTTPCookieStorage.shared.deleteCookie($0)}
   host=""; UserDefaults.standard.removeObject(forKey:"host")
@@ -191,12 +225,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func perform(_ block:@escaping @MainActor () async throws->Void){
   guard !busy else{message="正在同步，请稍后重试";return}
   busy=true;message=""
-  Task{defer{busy=false};do{try await block()}catch let error as URLError{
-   switch error.code{
-   case .secureConnectionFailed,.serverCertificateUntrusted,.serverCertificateHasBadDate,.serverCertificateHasUnknownRoot:message="HTTPS 握手失败，请使用证书对应的域名。"
-   default:message="暂时无法连接，检查网络或 Tailscale 后重试。"
-   }
-  }catch{message=error.localizedDescription}}
+  Task{defer{busy=false};do{try await block()}catch is CancellationError{}catch{message=explain(error)}}
  }
  func send(_ path:String,body:Data?=nil,tag:String?=nil)async throws->(Data,HTTPURLResponse){
   guard let url=URL(string:host+path) else{throw Issue("服务地址无效")}
@@ -219,7 +248,11 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   if r.httpMethod=="GET",path=="/api/vault",let s=snapshot,s.host==host{
    r.setValue(s.tag,forHTTPHeaderField:"If-None-Match")
   }
-  let (bytes,resp)=try await session.data(for:r)
+  let result:(Data,URLResponse)
+  if r.httpMethod=="GET" && ["/api/vault","/api/inbox/log"].contains(path){
+   result=try await readNAS(r)
+  }else{result=try await session.data(for:r)}
+  let (bytes,resp)=result
   guard let h=resp as? HTTPURLResponse else{throw Issue("服务响应无效")}
   guard host==origin else{throw Issue("服务已切换，请重新连接")}
   if path=="/api/connect",h.statusCode==204{
@@ -235,6 +268,8 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
     if credential != nil{revokeLocal()}else{needsCode=true;online=false}
    }
    throw Issue("请验证设备访问码")
+  case 403 where path=="/api/inbox/log":
+   throw Issue("收件日志授权未通过（403），请在网页端检查邮件配对后同步密码库")
   case 403:throw Issue("访问被拒绝，请同步密码库并核对授权")
   case 412:conflict=true;online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
   case 429:throw Issue("尝试过多，请稍后再试")
@@ -248,8 +283,19 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   var received=false
   defer{if !received && g==generation{online=false}}
   if let code=code{_=try await send("/api/connect",body:Data(code.trimmingCharacters(in:.whitespacesAndNewlines).utf8))}
-  let (bytes,h)=try await send("/api/vault")
+  let bytes:Data,h:HTTPURLResponse
+  do{(bytes,h)=try await send("/api/vault")}
+  catch{
+   guard g==generation else{return}
+   if error is CancellationError || (error as? URLError)?.code == .cancelled{received=true;return}
+   let detail=explain(error)
+   if detail != syncProblem{event("同步失败 · "+detail)}
+   syncProblem=detail
+   if silent{return}
+   throw error
+  }
   guard g==generation else{return}
+  if !syncProblem.isEmpty{event("NAS 连接已恢复");syncProblem=""}
   if h.statusCode==304,snapshot != nil{
    received=true;needsCode=false;online=true;lastSync=Date();conflict=false;return
   }

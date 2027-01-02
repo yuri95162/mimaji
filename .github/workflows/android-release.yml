@@ -154,4 +154,11 @@ jobs:
           sha256sum -c "Mimaji-$VERSION.apk.sha256"
           for ipa in "Mimaji-iOS-$VERSION-unsigned.ipa" "Mimaji-iOS-$VERSION-AutoFill-unsigned.ipa"; do unzip -tq "$ipa"; done
           sha256sum *.apk *.ipa > SHA256SUMS.txt
-          gh release create "$tag" --verify-tag --latest --title "密码集 ${tag#v} · Android / iOS $VERSION" --notes-file ../RELEASE.md *.apk *.ipa SHA256SUMS.txt
+          python3 - "$tag" <<'PY'
+          import hashlib, json, pathlib, sys
+          files = sorted([*pathlib.Path().glob("*.apk"), *pathlib.Path().glob("*.ipa")])
+          assert len(files) == 3
+          assets = [dict(name=f.name, size=f.stat().st_size, digest="sha256:"+hashlib.sha256(f.read_bytes()).hexdigest()) for f in files]
+          pathlib.Path("update.json").write_text(json.dumps(dict(tag_name=sys.argv[1],body=pathlib.Path("../RELEASE.md").read_text(),assets=assets),ensure_ascii=False))
+          PY
+          gh release create "$tag" --verify-tag --latest --title "密码集 ${tag#v} · Android / iOS $VERSION" --notes-file ../RELEASE.md *.apk *.ipa SHA256SUMS.txt update.json

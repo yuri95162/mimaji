@@ -557,7 +557,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.12",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.13",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -1380,10 +1380,16 @@ open class Main:ComponentActivity(){
     busy=true;status="正在检查版本…";pending=null;notes="";latest=""
     try{
      val meta=cachedUpdate?.takeIf{auto && System.currentTimeMillis()-updateTime in 0L..1800000L} ?: withContext(Dispatchers.IO){
-      val c=connection("https://api.github.com/repos/$repo/releases/latest")
-      try{
-       check(c.responseCode==200)
-       val release=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+      fun feed(address:String):JSONObject{
+       val c=connection(address)
+       try{
+        check(c.responseCode==200)
+        return JSONObject(c.inputStream.bufferedReader().use{it.readText()}).also{it.getJSONArray("assets");it.getString("tag_name")}
+       }finally{c.disconnect()}
+      }
+      val release=try{feed(home+"/releases/latest/download/update.json")}
+      catch(e:Exception){ensureActive();feed("https://api.github.com/repos/$repo/releases/latest")}
+      run{
        val tag=release.getString("tag_name")
        check(tag.matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+")))
        val assets=release.getJSONArray("assets")
@@ -1394,7 +1400,7 @@ open class Main:ComponentActivity(){
        val digest=asset.getString("digest")
        check(digest.matches(Regex("sha256:[a-f0-9]{64}")))
        asset.put("notes",release.optString("body").take(4000)).put("tag",tag).put("version",v.joinToString(".")).put("code",10000*v[0].toInt()+100*v[1].toInt()+v[2].toInt()).put("sha256",digest.substringAfter(":")).put("url",releaseRoot+tag+"/"+name)
-      }finally{c.disconnect()}
+      }
      }
      if(meta!==cachedUpdate){cachedUpdate=meta;updateTime=System.currentTimeMillis()}
      val current=pm.getPackageInfo(packageName,0).longVersionCode
@@ -1600,7 +1606,7 @@ open class Main:ComponentActivity(){
    }
    MobileUpdate()
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.12",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.13",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

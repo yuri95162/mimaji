@@ -657,8 +657,9 @@ struct NativeLibrary:View {
      Image(systemName:"externaldrive.connected.to.line.below").font(.title2)
      Text(serverName).font(.title3.bold()).lineLimit(1)
      Spacer()
-     Label(v.online ? "已连接":"只读",systemImage:v.online ? "checkmark.circle.fill":"icloud.slash").font(.caption.bold())
+     Label(v.reconnecting ? "重连中" : (v.online ? "已连接":"只读"),systemImage:v.online ? "checkmark.circle.fill":"icloud.slash").font(.caption.bold())
     }
+    if !v.online && !v.syncProblem.isEmpty{Text(v.syncProblem).font(.footnote)}
     Text(v.shown ? v.host:"••••••••").font(.subheadline).lineLimit(2)
     Divider().overlay(.white.opacity(0.3))
     HStack{
@@ -720,7 +721,7 @@ struct NativeLibrary:View {
    }.padding(.horizontal,16).panel()
    MobileUpdateView()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.12").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.13").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -995,7 +996,7 @@ private struct GroupManager:View{
   return v.groupNames.contains(target) ? "合并分组":"重命名"
  }
  func apply(){
-  guard !invalid,var obj=v.data,base==v.snapshot?.tag else{v.message="数据已更新，请重新打开分组管理";return}
+  guard !invalid,v.online,var obj=v.data,base==v.snapshot?.tag else{v.message="数据已更新，请重新打开分组管理";return}
   var names=Set(v.savedGroups)
   names.remove(source)
   if !target.isEmpty{names.insert(target)}
@@ -1011,25 +1012,108 @@ private struct GroupManager:View{
   let tag=base
   v.perform{try await v.save(obj,base:tag);didChange();close()}
  }
+ @State private var editing=false
+ @State private var removing=false
+ @State private var query=""
+ @FocusState private var focused:Bool
+ private var groups:[String]{v.groupNames.filter{query.isEmpty || $0.localizedCaseInsensitiveContains(query)}}
+ private func edit(_ group:String){
+  source=group;name=group;base=v.snapshot?.tag ?? "";editing=true
+ }
+ private var editor:some View{
+  VStack(alignment:.leading,spacing:18){
+   HStack(spacing:12){
+    SymbolTile(name:source.isEmpty ? "folder.badge.plus":categorySymbol(source),color:.indigo)
+    VStack(alignment:.leading,spacing:3){
+     Text(source.isEmpty ? "新建分组":source).font(.headline).lineLimit(1)
+     Text(source.isEmpty ? "为相关记录取一个好记的名字":"修改名称不会删除记录").font(.caption).foregroundStyle(.secondary)
+    }
+   }
+   VStack(alignment:.leading,spacing:10){
+    TextField("例如：工作、家庭、旅行",text:$name).focused($focused).autocorrectionDisabled()
+     .padding(15).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:14))
+     .onChange(of:name){_ in v.lastAction=Vault.now}
+    HStack{
+     if !validGroup(target){Text("请避开系统名称和控制字符").foregroundColor(.red)}
+     else if !target.isEmpty && source != target && v.groupNames.contains(target){
+      Text(source.isEmpty ? "已有同名分组":"同名分组将合并，记录全部保留").foregroundColor(.orange)
+     }
+     Spacer()
+     Text("\(target.unicodeScalars.count) / 64").monospacedDigit()
+    }.font(.caption).foregroundStyle(.secondary)
+   }
+   Button{
+    focused=false
+    if source.isEmpty{apply()}else{confirm=true}
+   }label:{Text(target.isEmpty && !source.isEmpty ? "保存名称":action).frame(maxWidth:.infinity).frame(height:34)}
+    .buttonStyle(.borderedProminent).disabled(target.isEmpty || invalid || !v.online || v.busy)
+   if !source.isEmpty{
+    Button(role:.destructive){focused=false;removing=true}label:{Label("移除分组",systemImage:"trash").frame(maxWidth:.infinity,minHeight:44)}
+     .disabled(!v.online || v.busy)
+   }
+   if !v.message.isEmpty{Text(v.message).font(.footnote)}
+   Spacer()
+  }.padding(20).background(Color(uiColor:.systemGroupedBackground))
+   .navigationTitle(source.isEmpty ? "新增分组":"编辑分组").navigationBarTitleDisplayMode(.inline)
+   .onAppear{focused=true}
+   .confirmationDialog(action+" · 涉及 "+String(affected)+" 条记录（含回收站）",isPresented:$confirm,titleVisibility:.visible){
+    Button(action){apply()}
+   }
+   .confirmationDialog("移除「"+source+"」？",isPresented:$removing,titleVisibility:.visible){
+    Button("仅移除分组",role:.destructive){name="";apply()}
+   }message:{Text("保留全部 "+String(affected)+" 条记录（含回收站），将它们移至未分组。")}
+ }
+ private var affected:Int{v.entries.filter{$0.str("group")==source}.count}
+ private var writable:Bool{v.online && !v.busy}
  var body:some View{
   let counts=Dictionary(grouping:v.entries,by:{$0.str("group")})
   NavigationStack{
-   Form{
-    Section{
-     Picker("分组",selection:$source){
-      Text("＋ 新增分组").tag("")
-      ForEach(v.groupNames,id:\.self){g in Text("\(g) · \(counts[g]?.count ?? 0) 条").tag(g)}
-     }.onChange(of:source){name=$0}
-     TextField("分组名称",text:$name).autocorrectionDisabled().onChange(of:name){_ in v.lastAction=Vault.now}
-     Button(action){if source.isEmpty{apply()}else{confirm=true}}.disabled(invalid || !v.online || v.busy)
-    }footer:{Text("最多 64 个字符，不能使用系统名称或控制字符。清空名称可移除分组。计数和修改包含回收站，记录会保留。")}
-    if !v.message.isEmpty{Text(v.message)}
-   }.navigationTitle("分组管理").navigationBarTitleDisplayMode(.inline)
-    .toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){close()}.disabled(v.busy)}}
-    .onAppear{base=v.snapshot?.tag ?? ""}
-    .confirmationDialog("\(action) · 涉及 \(counts[source]?.count ?? 0) 条记录",isPresented:$confirm,titleVisibility:.visible){
-     Button(action){apply()}
-    }
+   ScrollView{
+    VStack(alignment:.leading,spacing:16){
+     HStack(spacing:14){
+      Image(systemName:"folder.fill").font(.title2).foregroundColor(.indigo).frame(width:48,height:48).background(Color.indigo.opacity(0.1),in:RoundedRectangle(cornerRadius:15))
+      VStack(alignment:.leading,spacing:4){
+       Text("\(v.groupNames.count) 个分组").font(.title3.bold())
+       Text("\(counts[""]?.count ?? 0) 条未分组 · 含回收站").font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      Button{edit("")}label:{Label("新增",systemImage:"plus").font(.subheadline.bold()).padding(.vertical,4)}
+       .buttonStyle(.borderedProminent).disabled(!writable)
+     }.padding(16).panel()
+     if !v.online{
+      Button{v.perform{try await v.load()}}label:{Label("只读中 · 点此重新同步",systemImage:"arrow.clockwise")}.disabled(v.busy)
+      if !v.syncProblem.isEmpty{Text(v.syncProblem).font(.caption).foregroundStyle(.secondary)}
+     }
+     if v.groupNames.count>5{
+      HStack{Image(systemName:"magnifyingglass");TextField("搜索分组",text:$query).autocorrectionDisabled()}.padding(12).panel()
+     }
+     if groups.isEmpty{
+      VStack(spacing:12){
+       Image(systemName:"folder.badge.plus").font(.system(size:38)).foregroundStyle(.indigo)
+       Text(query.isEmpty ? "还没有分组":"未找到分组").font(.headline)
+       Text(query.isEmpty ? "新建分组后，可在编辑记录时选择分组。":"试试其他关键词").font(.subheadline).foregroundStyle(.secondary)
+      }.frame(maxWidth:.infinity).padding(.vertical,36).panel()
+     }else{
+      VStack(spacing:0){
+       ForEach(groups,id:\.self){group in
+        if group != groups.first{Divider().padding(.leading,48)}
+        Button{edit(group)}label:{
+         HStack(spacing:14){
+          SymbolTile(name:categorySymbol(group),color:.indigo)
+          Text(group).foregroundColor(.primary).lineLimit(2)
+          Spacer()
+          Text("\(counts[group]?.count ?? 0) 条").font(.subheadline).foregroundStyle(.secondary)
+          Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+         }.frame(minHeight:62).contentShape(Rectangle())
+        }.disabled(!writable)
+       }
+      }.padding(.horizontal,16).panel()
+      Text("点按分组可重命名、合并或移除。").font(.footnote).foregroundStyle(.secondary)
+     }
+    }.padding(18)
+   }.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("分组管理").navigationBarTitleDisplayMode(.inline)
+    .toolbar{ToolbarItem(placement:.confirmationAction){Button("完成"){close()}.disabled(v.busy)}}
+    .navigationDestination(isPresented:$editing){editor}
   }
  }
 }
@@ -1263,20 +1347,39 @@ extension Dictionary where Key==String,Value==Any{
 struct ActivityPanel:View {
  @EnvironmentObject var v:Vault
  @Environment(\.dismiss) var dismiss
- @State private var lines=["正在加载…"]
+ @State private var lines=[String]()
+ @State private var failure=""
+ @State private var loading=false
+ private func reload() async{
+  guard !loading else{return}
+  loading=true;defer{loading=false}
+  do{
+   let (bytes,_)=try await v.send("/api/inbox/log")
+   lines=try JSONDecoder().decode([String].self,from:bytes)
+   failure=""
+  }catch{if !Task.isCancelled{failure=v.explain(error)}}
+ }
  var body:some View{
   NavigationStack{
    List{
-    Section("NAS 收件 · 北京时间"){ForEach(lines.indices,id:\.self){i in Text(lines[i]).font(.subheadline)}}
+    Section("密码库同步"){
+     Label(v.reconnecting ? "正在重新连接" : (v.online ? "已连接":"离线只读"),systemImage:v.online ? "checkmark.circle.fill":"icloud.slash")
+     if let date=v.lastSync{Text("上次成功 · "+date.formatted(date:.abbreviated,time:.standard)).font(.footnote).foregroundStyle(.secondary)}
+     if !v.online && !v.syncProblem.isEmpty{Text(v.syncProblem).font(.footnote)}
+     if !v.online{Button("重新同步"){v.perform{try await v.load()}}.disabled(v.busy)}
+    }
+    Section("NAS 收件 · 北京时间"){
+     if loading{ProgressView("读取收件日志…")}
+     if !failure.isEmpty{
+      Text(failure).font(.subheadline)
+      if !lines.isEmpty{Text("下方为上次读取的结果").font(.caption)}
+      Button("重试收件日志"){Task{await reload()}}.disabled(loading)
+     }else if !loading && lines.isEmpty{Text("暂无收件日志")}
+     ForEach(lines.indices,id:\.self){i in Text(lines[i]).font(.subheadline)}
+    }
     Section("本机活动"){ForEach(v.events.indices,id:\.self){i in Text(v.events[i]).font(.subheadline)}}
-   }.navigationTitle("活动日志").toolbar{Button("完成"){dismiss()}}
-  }.task{
-   do{
-    let (bytes,_)=try await v.send("/api/inbox/log")
-    let rows=try JSONDecoder().decode([String].self,from:bytes)
-    lines=rows.isEmpty ? ["暂无收件日志"]:rows
-   }catch{lines=["暂时无法读取，请检查连接及 NAS 版本"]}
-  }
+   }.refreshable{await reload()}.navigationTitle("活动日志").navigationBarTitleDisplayMode(.inline).toolbar{Button("完成"){dismiss()}}
+  }.task{await reload()}
  }
 }
 struct QuickToken:View{
@@ -1788,10 +1891,14 @@ private struct MobileUpdateView:View {
   let session=URLSession(configuration:config)
   defer{session.finishTasksAndInvalidate()}
   let (data,response)=try await session.data(from:url)
-  guard (response as? HTTPURLResponse)?.statusCode==200 else{throw Issue("GitHub 下载失败")}
+  guard let http=response as? HTTPURLResponse else{throw Issue("GitHub 响应异常")}
+  if http.statusCode==429 || (http.statusCode==403 && http.value(forHTTPHeaderField:"X-RateLimit-Remaining")=="0"){
+   throw Issue("GitHub 请求限流，请更换出口或稍后重试")
+  }
+  guard http.statusCode==200 else{throw Issue("GitHub HTTP "+String(http.statusCode))}
   return data
  }
- private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.12"}
+ private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.13"}
  @State private var showing=false
  @State private var checking=false
  @State private var notes=""
@@ -1808,7 +1915,16 @@ private struct MobileUpdateView:View {
      do{
       let data:Data
       if let saved=Self.cachedFeed,Date().timeIntervalSince(saved.date)<1800 && !showing{data=saved.data}
-      else{data=try await fetch(URL(string:"https://api.github.com/repos/yuri95162/mimaji/releases/latest")!)}
+      else{
+       do{
+        let raw=try await fetch(repo.appendingPathComponent("releases/latest/download/update.json"))
+        _=try JSONDecoder().decode(Feed.self,from:raw)
+        data=raw
+       }catch{
+        try Task.checkCancellation()
+        data=try await fetch(URL(string:"https://api.github.com/repos/yuri95162/mimaji/releases/latest")!)
+       }
+      }
       let feed=try JSONDecoder().decode(Feed.self,from:data)
       let suffix=v.hasProvider ? "-AutoFill-unsigned.ipa":"-unsigned.ipa"
       let matches=feed.assets.filter{$0.name.hasPrefix("Mimaji-iOS-") && $0.name.hasSuffix(suffix) && $0.name.contains("-AutoFill-")==v.hasProvider}
@@ -1828,7 +1944,7 @@ private struct MobileUpdateView:View {
       if current.compare(item.version,options:.numeric) == .orderedAscending{
        available=item;status="可下载更新，完成后请使用原签名工具覆盖安装。"
       }else{status="已是最新版本"}
-     }catch{status="检查失败，请检查 GitHub 连接或稍后重试"}
+     }catch{status=(error as? Issue)?.errorDescription ?? "GitHub 检查失败，请检查网络或打开发布页"}
  }
  var body:some View{
   VStack(spacing:0){
