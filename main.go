@@ -561,7 +561,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.3.0", s.Addr)
+	log.Println("Mimaji 1.3.1", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}

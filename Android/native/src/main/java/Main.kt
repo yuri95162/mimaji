@@ -557,7 +557,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.14",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.15",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -885,7 +885,6 @@ open class Main:ComponentActivity(){
      keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false,imeAction=ImeAction.Done),
      keyboardActions=KeyboardActions(onDone={manager.clearFocus()})
     )
-    if(seed.isBlank())Text("点按上方输入框，输入 Base32 密钥或粘贴 otpauth:// 链接。",color=subdued,fontSize=13.sp)
     if(checked.isEmpty()){
      Button(enabled=seed.isNotBlank(),modifier=Modifier.fillMaxWidth().height(50.dp),onClick={
       manager.clearFocus()
@@ -1382,8 +1381,15 @@ open class Main:ComponentActivity(){
   var showing by remember{mutableStateOf(false)}
   var checkedAt by remember{mutableStateOf(0L)}
   val installed=remember{pm.getPackageInfo(packageName,0).versionName.orEmpty()}
-  fun browse(url:String){
-   runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{message="没有可用的浏览器"}
+  fun browse(url:String,download:Boolean=false){
+   val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+   if(download){
+    val browser=Intent(Intent.ACTION_VIEW,Uri.parse("https://www.example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
+    val chosen=browser.resolveActivity(pm)?.packageName
+    if(chosen!=null && chosen!="android")intent.setPackage(chosen)
+   }
+   runCatching{startActivity(intent)}.recoverCatching{startActivity(intent.setPackage(null))}
+    .onFailure{status="无法打开浏览器，请检查系统默认浏览器设置。"}
   }
   fun refresh(auto:Boolean=false){
    if(!busy)scope.launch{
@@ -1419,7 +1425,7 @@ open class Main:ComponentActivity(){
      checkedAt=updateTime
      status=when{
       meta.getLong("code")<=current->"已是最新版本"
-      else->{pending=meta;"下载后将核对签名，再由系统确认安装。"}
+      else->{pending=meta;"下载后请在浏览器的下载记录中打开 APK，按系统提示安装。"}
      }
     }catch(e:CancellationException){throw e}
     catch(_:Exception){status="检查失败，请检查 GitHub 连接或稍后重试"}
@@ -1465,94 +1471,13 @@ open class Main:ComponentActivity(){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
      OutlinedButton(onClick={browse(home)}){Text("GitHub")}
      OutlinedButton(onClick={browse(page)}){Text("发布页")}
-     if(!busy&&meta!=null)OutlinedButton(onClick={browse(meta.getString("url"))}){Text("浏览器下载")}
      if(!busy&&meta==null)Button(onClick={refresh()}){Text("重新检查")}
-     if(!busy&&meta!=null)Button(onClick={
-     if(!pm.canRequestPackageInstalls()){
-      status="请允许密码集安装应用，返回后再点下载更新。"
-      runCatching{startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))}
-     }else scope.launch{
-      busy=true;status="正在下载并校验签名…"
-      val origin=host
-      val sid=session
-      try{
-       val apk=withContext(Dispatchers.IO){
-        val version=meta.getString("version")
-        val size=meta.getLong("size")
-        check(version.matches(Regex("[0-9]+[.][0-9]+[.][0-9]+"))&&size in 1L..134217728L)
-        val dir=java.io.File(cacheDir,"updates")
-        dir.mkdirs()
-        val file=java.io.File(dir,"Mimaji-$version.apk")
-        fun transfer(address:String){
-        val c=connection(address)
-        c.readTimeout=60000
-        try{
-         c.instanceFollowRedirects=true
-         if(c.responseCode!=200)throw java.io.IOException("HTTP "+c.responseCode)
-         val hash=java.security.MessageDigest.getInstance("SHA-256")
-         var count=0L
-         c.inputStream.use{input->file.outputStream().use{out->
-          val buf=ByteArray(65536)
-          while(true){
-           ensureActive()
-           val n=input.read(buf)
-           if(n<0)break
-           count+=n;check(count<=size);hash.update(buf,0,n);out.write(buf,0,n)
-          }
-         }}
-         check(count==size&&hash.digest().joinToString(""){"%02x".format(it)}==meta.getString("sha256"))
-        }finally{c.disconnect()}
-        }
-        try{
-         try{transfer(meta.getString("url"))}
-         catch(e:CancellationException){throw e}
-         catch(_:Exception){ensureActive();transfer(home+"/releases/latest/download/"+file.name)}
-         val flags=android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-         val installed=pm.getPackageInfo(packageName,flags)
-         val info=checkNotNull(pm.getPackageArchiveInfo(file.path,flags))
-         check(info.packageName==packageName&&info.versionName==version&&info.longVersionCode==meta.getLong("code")&&info.longVersionCode>installed.longVersionCode)
-         val signed=checkNotNull(installed.signingInfo).apkContentsSigners
-         check(signed.isNotEmpty()&&signed.toSet()==checkNotNull(info.signingInfo).apkContentsSigners.toSet())
-         dir.listFiles()?.filter{it!=file&&it.extension=="apk"}?.forEach{it.delete()}
-         file
-        }catch(e:Exception){file.delete();throw e}
-       }
-       check(origin==host&&session==sid&&db!=null)
-       val uri=androidx.core.content.FileProvider.getUriForFile(this@Main,packageName+".updates",apk)
-       startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-       showing=false;status="已交给系统安装器"
-      }catch(e:CancellationException){throw e}
-      catch(e:java.io.IOException){status="下载失败 · "+(e.message?.takeIf{it.matches(Regex("HTTP [0-9]{3}"))} ?: e.javaClass.simpleName)+"。可改用浏览器下载。"}
-      catch(_:Exception){status="安装文件校验失败或系统无法安装，请核对版本、签名及安装权限。"}
-      finally{busy=false}
-     }
-    }){Text("下载 APK")}
+     if(!busy&&meta!=null)Button(onClick={browse(meta.getString("url"),true)}){Text("浏览器下载 APK")}
     }
    }
   }
  }
  @Composable private fun Profile(total:Int,deleted:Int,open:(String)->Unit){
-  var report by remember(host){mutableStateOf("")}
-  var reportOpen by remember{mutableStateOf(false)}
-  LaunchedEffect(reportOpen,host){
-   if(reportOpen)report=try{
-    val result=JSONObject(request("/api/backups").body)
-    val events=result.getJSONArray("events")
-    buildString{
-     val summary=result.getString("summary")
-     append(summary)
-     if(summary.startsWith("未启用 NAS 定时备份"))append("\n\n这是 NAS 端的计划任务，独立于手机同步。\n\n启用方法：在 NAS 容器中设置 MIMAJI_DAILY=1，保留原数据卷，确认 /backups 已挂载且可写，再重新创建容器。")
-     for(i in 0 until minOf(10,events.length())){
-      val row=events.getJSONObject(i)
-      append("\n\n"+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(row.getLong("at")))+"\n"+row.getString("message"))
-     }
-    }
-   }catch(e:Exception){"无法读取备份状态，请检查连接和 NAS 版本。"}
-  }
-  if(reportOpen)AlertDialog(onDismissRequest={reportOpen=false},title={Text("NAS 自动备份")},text={
-   Text(report.ifEmpty{"正在读取…"},Modifier.verticalScroll(rememberScrollState()))
-  },confirmButton={TextButton(onClick={reportOpen=false}){Text("完成")}})
-
   var timeout by remember{mutableStateOf(false)}
   var log by remember{mutableStateOf(false)}
   if(timeout)AlertDialog(onDismissRequest={timeout=false},title={Text("自动锁定")},text={
@@ -1621,7 +1546,6 @@ open class Main:ComponentActivity(){
    Panel{
     Option("Folder","分组管理",0xff5856d6){open("分组管理")}
     DividerLine(60);Option("ShieldCheck","安全检查",0xff347ef6){open("安全检查")}
-    DividerLine(60);Option("Archive","NAS 自动备份",0xff347ef6){report="";reportOpen=true}
     DividerLine(60);Option("Server","坚果云备份",0xff347ef6){open("坚果云备份")}
     DividerLine(60);Option("Archive","导出加密备份",0xff5557cf){
      if(busy)message="正在同步，请稍后重试" else{
@@ -1635,7 +1559,7 @@ open class Main:ComponentActivity(){
    }
    MobileUpdate()
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.14",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.15",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

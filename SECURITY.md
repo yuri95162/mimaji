@@ -25,7 +25,7 @@
 
 ## 校验 Android 发布包
 
-从正式 Release 下载 APK 和校验文件。使用 Android SDK Build-Tools 中的 apksigner 核对签名，例如运行 `apksigner verify --print-certs Mimaji-2.1.14.apk`。2.1.8 与 2.1.14 的签名证书 SHA-256 相同。
+从正式 Release 下载 APK 和校验文件。使用 Android SDK Build-Tools 中的 apksigner 核对签名，例如运行 `apksigner verify --print-certs Mimaji-2.1.15.apk`。2.1.8 与 2.1.15 的签名证书 SHA-256 相同。
 
 ~~~text
 2989d5a47a6fe100ff13ddd07144e718786b037322afa31acb3b943177d8393b

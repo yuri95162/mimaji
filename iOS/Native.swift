@@ -721,7 +721,7 @@ struct NativeLibrary:View {
    }.padding(.horizontal,16).panel()
    MobileUpdateView()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.14").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.15").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -1875,10 +1875,8 @@ private struct MobileUpdateView:View {
  @EnvironmentObject var v:Vault
  @State private var status="正在检查版本…"
  @State private var available:Release?
- @State private var file:URL?
- @State private var downloading=false
  private struct Release {
-  let version,name,sha256:String
+  let version:String
   let size:Int
   let url:URL
  }
@@ -1905,7 +1903,7 @@ private struct MobileUpdateView:View {
   guard http.statusCode==200 else{throw Issue("GitHub HTTP "+String(http.statusCode))}
   return data
  }
- private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.14"}
+ private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.15"}
  @State private var showing=false
  @State private var checking=false
  @State private var notes=""
@@ -1915,10 +1913,10 @@ private struct MobileUpdateView:View {
  private let repo=URL(string:"https://github.com/yuri95162/mimaji")!
  @MainActor private static var cachedFeed:(date:Date,data:Data)?
  @MainActor private func refresh() async {
-  guard !checking && !downloading else{return}
+  guard !checking else{return}
   checking=true
   defer{checking=false}
-  status="正在检查版本…";file=nil;available=nil;notes="";latest=""
+  status="正在检查版本…";available=nil;notes="";latest=""
      do{
       let data:Data
       if let saved=Self.cachedFeed,Date().timeIntervalSince(saved.date)<1800 && !showing{data=saved.data}
@@ -1942,14 +1940,14 @@ private struct MobileUpdateView:View {
       let version=String(asset.name.dropFirst("Mimaji-iOS-".count).dropLast(suffix.count))
       guard version.range(of:"^[0-9]{1,3}[.][0-9]{1,2}[.][0-9]{1,2}$",options:.regularExpression) != nil,
        let url=URL(string:"https://github.com/yuri95162/mimaji/releases/download/"+feed.tag_name+"/"+asset.name) else{throw Issue("版本信息无效")}
-      let item=Release(version:version,name:asset.name,sha256:String(digest.dropFirst(7)),size:asset.size,url:url)
+      let item=Release(version:version,size:asset.size,url:url)
       try Task.checkCancellation()
       latest=version;page=repo.absoluteString+"/releases/tag/"+feed.tag_name
       notes=String((feed.body ?? "").prefix(4000))
       if showing || Self.cachedFeed?.data != data || Date().timeIntervalSince(Self.cachedFeed?.date ?? .distantPast)>=1800{Self.cachedFeed=(Date(),data)}
       lastCheck=Self.cachedFeed?.date ?? .distantPast
       if current.compare(item.version,options:.numeric) == .orderedAscending{
-       available=item;status="可下载更新，完成后请使用原签名工具覆盖安装。"
+       available=item;status="在浏览器下载列表查看 IPA。使用 Safari 时，也可在「文件」App 的「下载」文件夹查找。"
       }else{status="已是最新版本"}
      }catch{status=(error as? Issue)?.errorDescription ?? "GitHub 检查失败，请检查网络或打开发布页"}
  }
@@ -1985,42 +1983,14 @@ private struct MobileUpdateView:View {
    }
   }.padding(.horizontal,16).panel()
    .task{if Date().timeIntervalSince(lastCheck)>1800{await refresh()}}
-   .sheet(isPresented:$showing){details.presentationDetents([.medium,.large]).presentationDragIndicator(.visible).interactiveDismissDisabled(downloading)}
- }
- private func download(_ item:Release) async throws -> URL{
-  let alternate=repo.appendingPathComponent("releases/latest/download/"+item.name)
-  for address in [item.url,alternate]{
-   do{
-    let config=URLSessionConfiguration.ephemeral
-    config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    config.httpShouldSetCookies=false;config.urlCredentialStorage=nil
-    config.timeoutIntervalForRequest=45;config.timeoutIntervalForResource=240
-    let transfer=URLSession(configuration:config)
-    defer{transfer.finishTasksAndInvalidate()}
-    let (tmp,response)=try await transfer.download(from:address)
-    try Task.checkCancellation()
-    guard let http=response as? HTTPURLResponse else{throw Issue("下载响应异常")}
-    guard http.statusCode==200 else{throw Issue("GitHub 下载失败 · HTTP "+String(http.statusCode))}
-    let data=try Data(contentsOf:tmp,options:.mappedIfSafe)
-    guard data.count==item.size else{throw Issue("下载不完整或内容被替换，请检查代理分流。")}
-    guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==item.sha256 else{throw Issue("文件校验失败，已停止使用该文件。")}
-    let url=FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
-    try data.write(to:url,options:[.atomic,.completeFileProtection])
-    return url
-   }catch{
-    try Task.checkCancellation()
-    if address==alternate{throw error}
-    status="首次下载失败，正在尝试备用地址…"
-   }
-  }
-  throw Issue("无法获取安装文件")
+   .sheet(isPresented:$showing){details.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)}
  }
  private var details:some View{
   VStack(alignment:.leading,spacing:14){
    HStack{
     Text(available.map{"发现新版本 v"+$0.version} ?? "检查更新").font(.headline)
     Spacer()
-    Button("关闭"){showing=false}.disabled(downloading)
+    Button("关闭"){showing=false}
    }
    HStack(spacing:6){
     Text("当前 v"+current)
@@ -2029,38 +1999,21 @@ private struct MobileUpdateView:View {
     Spacer()
     if let item=available{Text(String(format:"%.1f MB",Double(item.size)/1000000)).foregroundColor(.secondary)}
    }.font(.caption.weight(.medium)).minimumScaleFactor(0.75)
-   HStack{if checking || downloading{ProgressView()};Text(status).font(.subheadline).foregroundColor(.secondary)}
+   HStack{if checking{ProgressView()};Text(status).font(.subheadline).foregroundColor(.secondary)}
    ScrollView{
     Text(notes.isEmpty ? "更新来自 GitHub Releases。请先备份密码库，保留原应用和签名账号。" : notes)
      .font(.subheadline).lineSpacing(4).frame(maxWidth:.infinity,alignment:.leading).padding(14)
    }.background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
-   if let item=available,file==nil{
-    Link("在浏览器中下载 IPA",destination:item.url).font(.footnote)
-   }
    HStack(spacing:12){
     Link("GitHub",destination:repo)
     Link("发布页",destination:URL(string:page)!)
     Spacer()
-    if let file=file{
-     ShareLink(item:file){Text("分享 IPA")}.buttonStyle(.borderedProminent)
-    }else if available != nil{
-     Button("下载 IPA"){downloading=true}.buttonStyle(.borderedProminent).disabled(downloading)
+    if let item=available{
+     Link("浏览器下载 IPA",destination:item.url).buttonStyle(.borderedProminent)
     }else{
      Button("重新检查"){Task{await refresh()}}.buttonStyle(.borderedProminent).disabled(checking)
     }
    }.buttonStyle(.bordered).font(.subheadline.weight(.medium)).minimumScaleFactor(0.8)
   }.padding(20).padding(.top,8)
-    .task(id:downloading){
-     guard downloading,let item=available else{return}
-     status="正在下载并校验…"
-     do{
-      let url=try await download(item)
-      try Task.checkCancellation()
-      file=url;status="下载完成，已校验文件。请继续签名安装。"
-     }catch let error as URLError{
-      status="GitHub 下载连接失败（"+String(error.code.rawValue)+"），可用浏览器下载。"
-     }catch{status=(error as? Issue)?.errorDescription ?? "无法保存安装文件，请检查可用空间。"}
-     downloading=false
-    }
  }
 }

@@ -1,6 +1,6 @@
 <p align="center"><img src="public/logo.svg" width="84" alt="密码集图标"></p>
 
-# 密码集 1.3.0 · Mimaji
+# 密码集 1.3.1 · Mimaji
 
 把个人密码库放在自己的 NAS 上。在电脑浏览器里整理账号，在 Android 和 iPhone 上查看、生成和填充密码。三端同步同一份加密库，邮件收件箱可按需启用。
 
@@ -31,7 +31,7 @@
 
 ## 首次部署
 
-在装有 Docker Compose 的 NAS 上新建项目目录，下载 [compose.ghcr.yaml](compose.ghcr.yaml) 后执行以下命令。默认跟踪 latest，需要固定版本时将 image 改为 `ghcr.io/yuri95162/mimaji:1.3.0`。
+在装有 Docker Compose 的 NAS 上新建项目目录，下载 [compose.ghcr.yaml](compose.ghcr.yaml) 后执行以下命令。默认跟踪 latest，需要固定版本时将 image 改为 `ghcr.io/yuri95162/mimaji:1.3.1`。
 
 ~~~sh
 docker compose -f compose.ghcr.yaml pull
