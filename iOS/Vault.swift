@@ -144,7 +144,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  }
  var sessionID=UUID()
  var open:Bool{data != nil}
- func lock(){shown=false;sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
+ func lock(){cancelRefresh();shown=false;sessionID=UUID();generation+=1;key=Data();data=nil;message=""}
  private var davQuery:[String:Any]{[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"cn.mimaji.dav.v1",kSecAttrAccount as String:"local"]}
  func davRead()->[String]{
   guard open,let salt=snapshot?.box.salt else{return []}
@@ -222,8 +222,35 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   host=next
   UserDefaults.standard.set(next,forKey:"host")
  }
+ @Published private(set) var refreshing=false
+ private var refreshTask:Task<Void,Never>?
+ private var refreshID=UUID()
+ private func cancelRefresh(){
+  refreshID=UUID()
+  refreshTask?.cancel();refreshTask=nil;refreshing=false
+ }
+ func refreshVault(manual:Bool=false){
+  guard open,!busy,!writing,!needsCode,manual || !conflict else{return}
+  if refreshTask != nil{
+   guard manual else{return}
+   cancelRefresh()
+  }
+  let id=UUID()
+  refreshID=id;refreshing=manual
+  refreshTask=Task{
+   defer{if id==refreshID{refreshing=false;refreshTask=nil}}
+   guard id==refreshID else{return}
+   do{
+    try await load(silent:!manual)
+    if manual && id==refreshID && online{message="同步完成"}
+   }catch{
+    if id==refreshID{message=explain(error)}
+   }
+  }
+ }
  func perform(_ block:@escaping @MainActor () async throws->Void){
   guard !busy else{message="正在同步，请稍后重试";return}
+  cancelRefresh()
   busy=true;message=""
   Task{defer{busy=false};do{try await block()}catch is CancellationError{}catch{message=explain(error)}}
  }
@@ -252,6 +279,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
   if r.httpMethod=="GET" && ["/api/vault","/api/inbox/log"].contains(path){
    result=try await readNAS(r)
   }else{result=try await session.data(for:r)}
+  if path=="/api/vault" && r.httpMethod=="GET"{try Task.checkCancellation()}
   let (bytes,resp)=result
   guard let h=resp as? HTTPURLResponse else{throw Issue("服务响应无效")}
   guard host==origin else{throw Issue("服务已切换，请重新连接")}
@@ -269,7 +297,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
    }
    throw Issue("请验证设备访问码")
   case 403 where path=="/api/inbox/log":
-   throw Issue("收件日志授权未通过（403），请在网页端检查邮件配对后同步密码库")
+   throw Issue("NAS 拒绝收件授权（403）。请在网页端「设置 → 邮件访问保护」核对配对，再同步密码库。")
   case 403:throw Issue("访问被拒绝，请同步密码库并核对授权")
   case 412:conflict=true;online=false;throw Issue("其他设备已修改密码库。请返回列表刷新，再重新编辑。")
   case 429:throw Issue("尝试过多，请稍后再试")
@@ -279,15 +307,15 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
  func load(code:String?=nil,silent:Bool=false)async throws{
   let g=generation
   if !open,snapshot==nil,let bytes=try? Data(contentsOf:Snapshot.file),let cache=try? JSONDecoder().decode(Snapshot.self,from:bytes),cache.host==host{snapshot=cache}
-  if !silent{event("请求同步")}
+  if !silent && open{event("请求同步")}
   var received=false
-  defer{if !received && g==generation{online=false}}
+  defer{if !received && !Task.isCancelled && g==generation{online=false}}
   if let code=code{_=try await send("/api/connect",body:Data(code.trimmingCharacters(in:.whitespacesAndNewlines).utf8))}
   let bytes:Data,h:HTTPURLResponse
   do{(bytes,h)=try await send("/api/vault")}
   catch{
    guard g==generation else{return}
-   if error is CancellationError || (error as? URLError)?.code == .cancelled{received=true;return}
+   if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled{received=true;return}
    let detail=explain(error)
    if detail != syncProblem{event("同步失败 · "+detail)}
    syncProblem=detail
@@ -295,6 +323,7 @@ final class NoRedirect:NSObject,URLSessionTaskDelegate{
    throw error
   }
   guard g==generation else{return}
+  guard !Task.isCancelled else{return}
   if !syncProblem.isEmpty{event("NAS 连接已恢复");syncProblem=""}
   if h.statusCode==304,snapshot != nil{
    received=true;needsCode=false;online=true;lastSync=Date();conflict=false;return

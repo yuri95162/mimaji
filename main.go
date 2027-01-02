@@ -536,6 +536,9 @@ func api(w http.ResponseWriter, r *http.Request) {
 func main() {
 	initStore()
 	startInbox()
+	if os.Getenv("MIMAJI_DAILY") == "1" {
+		publishBackup("NAS 定时备份已启用，正在首次检查", nil, false)
+	}
 	go scheduleBackups()
 	root, _ := fs.Sub(files, "public")
 	static := http.FileServer(http.FS(root))
@@ -558,7 +561,7 @@ func main() {
 		static.ServeHTTP(w, r)
 	})
 	s := http.Server{Addr: env("LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
-	log.Println("Mimaji 1.2.9", s.Addr)
+	log.Println("Mimaji 1.3.0", s.Addr)
 	if cert := os.Getenv("TLS_CERT"); cert != "" {
 		log.Fatal(s.ListenAndServeTLS(cert, os.Getenv("TLS_KEY")))
 	}

@@ -557,7 +557,7 @@ open class Main:ComponentActivity(){
     TextButton(onClick={setup=true;pass="";code=""},enabled=!busy){Text("管理服务器",color=subdued,fontSize=13.sp)}
    }
    }
-   if(!compact)Text("密码集  ·  2.1.13",fontSize=13.sp,color=subdued)
+   if(!compact)Text("密码集  ·  2.1.14",fontSize=13.sp,color=subdued)
   }
  }
  @Composable private fun Library(data:JSONObject){
@@ -875,7 +875,17 @@ open class Main:ComponentActivity(){
   Panel(Modifier.padding(bottom=14.dp)){
    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
     Text("动态口令查询",fontSize=18.sp,fontWeight=FontWeight.Bold)
-    Input("密钥或 otpauth:// 链接",seed,true){seed=it;checked=""}
+    OutlinedTextField(
+     value=seed,onValueChange={seed=it;checked=""},modifier=Modifier.fillMaxWidth(),
+     label={Text("动态口令密钥")},placeholder={Text("粘贴密钥或 otpauth:// 链接",fontSize=14.sp)},
+     leadingIcon={Glyph("KeyRound",20,accent)},singleLine=true,
+     shape=RoundedCornerShape(14.dp),visualTransformation=PasswordVisualTransformation(),
+     colors=OutlinedTextFieldDefaults.colors(unfocusedBorderColor=accent.copy(alpha=.62f),focusedBorderColor=accent,
+      unfocusedContainerColor=accent.copy(alpha=.045f),focusedContainerColor=accent.copy(alpha=.07f)),
+     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false,imeAction=ImeAction.Done),
+     keyboardActions=KeyboardActions(onDone={manager.clearFocus()})
+    )
+    if(seed.isBlank())Text("点按上方输入框，输入 Base32 密钥或粘贴 otpauth:// 链接。",color=subdued,fontSize=13.sp)
     if(checked.isEmpty()){
      Button(enabled=seed.isNotBlank(),modifier=Modifier.fillMaxWidth().height(50.dp),onClick={
       manager.clearFocus()
@@ -1455,6 +1465,7 @@ open class Main:ComponentActivity(){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
      OutlinedButton(onClick={browse(home)}){Text("GitHub")}
      OutlinedButton(onClick={browse(page)}){Text("发布页")}
+     if(!busy&&meta!=null)OutlinedButton(onClick={browse(meta.getString("url"))}){Text("浏览器下载")}
      if(!busy&&meta==null)Button(onClick={refresh()}){Text("重新检查")}
      if(!busy&&meta!=null)Button(onClick={
      if(!pm.canRequestPackageInstalls()){
@@ -1472,10 +1483,12 @@ open class Main:ComponentActivity(){
         val dir=java.io.File(cacheDir,"updates")
         dir.mkdirs()
         val file=java.io.File(dir,"Mimaji-$version.apk")
-        val c=connection(meta.getString("url"))
+        fun transfer(address:String){
+        val c=connection(address)
+        c.readTimeout=60000
         try{
          c.instanceFollowRedirects=true
-         check(c.responseCode==200)
+         if(c.responseCode!=200)throw java.io.IOException("HTTP "+c.responseCode)
          val hash=java.security.MessageDigest.getInstance("SHA-256")
          var count=0L
          c.inputStream.use{input->file.outputStream().use{out->
@@ -1488,6 +1501,12 @@ open class Main:ComponentActivity(){
           }
          }}
          check(count==size&&hash.digest().joinToString(""){"%02x".format(it)}==meta.getString("sha256"))
+        }finally{c.disconnect()}
+        }
+        try{
+         try{transfer(meta.getString("url"))}
+         catch(e:CancellationException){throw e}
+         catch(_:Exception){ensureActive();transfer(home+"/releases/latest/download/"+file.name)}
          val flags=android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
          val installed=pm.getPackageInfo(packageName,flags)
          val info=checkNotNull(pm.getPackageArchiveInfo(file.path,flags))
@@ -1496,14 +1515,15 @@ open class Main:ComponentActivity(){
          check(signed.isNotEmpty()&&signed.toSet()==checkNotNull(info.signingInfo).apkContentsSigners.toSet())
          dir.listFiles()?.filter{it!=file&&it.extension=="apk"}?.forEach{it.delete()}
          file
-        }catch(e:Exception){file.delete();throw e}finally{c.disconnect()}
+        }catch(e:Exception){file.delete();throw e}
        }
        check(origin==host&&session==sid&&db!=null)
        val uri=androidx.core.content.FileProvider.getUriForFile(this@Main,packageName+".updates",apk)
        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
        showing=false;status="已交给系统安装器"
       }catch(e:CancellationException){throw e}
-      catch(_:Exception){pending=null;status="下载或签名校验失败，已停止安装。请检查网络和安装文件。"}
+      catch(e:java.io.IOException){status="下载失败 · "+(e.message?.takeIf{it.matches(Regex("HTTP [0-9]{3}"))} ?: e.javaClass.simpleName)+"。可改用浏览器下载。"}
+      catch(_:Exception){status="安装文件校验失败或系统无法安装，请核对版本、签名及安装权限。"}
       finally{busy=false}
      }
     }){Text("下载 APK")}
@@ -1519,7 +1539,9 @@ open class Main:ComponentActivity(){
     val result=JSONObject(request("/api/backups").body)
     val events=result.getJSONArray("events")
     buildString{
-     append(result.getString("summary"))
+     val summary=result.getString("summary")
+     append(summary)
+     if(summary.startsWith("未启用 NAS 定时备份"))append("\n\n这是 NAS 端的计划任务，独立于手机同步。\n\n启用方法：在 NAS 容器中设置 MIMAJI_DAILY=1，保留原数据卷，确认 /backups 已挂载且可写，再重新创建容器。")
      for(i in 0 until minOf(10,events.length())){
       val row=events.getJSONObject(i)
       append("\n\n"+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(row.getLong("at")))+"\n"+row.getString("message"))
@@ -1547,16 +1569,23 @@ open class Main:ComponentActivity(){
    }
   },confirmButton={TextButton(onClick={timeout=false}){Text("取消")}})
   var mailEvents by remember{mutableStateOf(listOf<String>())}
-  LaunchedEffect(log){
+  var reloadLog by remember{mutableStateOf(0)}
+  LaunchedEffect(log,reloadLog,db?.optString("mailGrant")){
    if(log)try{
+    if(db?.optString("mailGrant")?.matches(Regex("[0-9a-f]{64}"))!=true){
+     mailEvents=listOf("当前密码库没有收件授权。需要收件时，请在网页端「设置 → 邮件访问保护」配对，再同步密码库。")
+     return@LaunchedEffect
+    }
+    mailEvents=listOf("正在读取…")
     val data=JSONArray(request("/api/inbox/log").body)
     mailEvents=List(data.length()){data.getString(it)}.ifEmpty{listOf("暂无收件日志")}
-   }catch(e:CancellationException){throw e}catch(e:Exception){mailEvents=listOf("暂时无法读取，请检查连接及 NAS 版本")}
+   }catch(e:CancellationException){throw e}catch(e:Exception){mailEvents=listOf(if(e.message?.contains("访问被拒绝")==true)"收件授权被拒绝（403），请在网页端核对邮件访问保护并同步。" else "无法读取 NAS 收件日志，请检查连接后重试。")}
   }
   if(log)AlertDialog(onDismissRequest={log=false},title={Text("活动日志")},text={
    Column(Modifier.verticalScroll(rememberScrollState())){
     Text("NAS 收件 · 北京时间",color=accent)
     mailEvents.forEach{Text(it,Modifier.padding(vertical=7.dp),fontSize=14.sp)}
+    TextButton(onClick={reloadLog++}){Text("刷新收件日志")}
     Text("本机活动 · 仅本次运行",color=accent)
     events.forEach{Text(it,Modifier.padding(vertical=7.dp))}
    }
@@ -1606,7 +1635,7 @@ open class Main:ComponentActivity(){
    }
    MobileUpdate()
    TextButton(onClick={lock()},modifier=Modifier.fillMaxWidth().height(54.dp).background(surfaceColor,RoundedCornerShape(18.dp))){Glyph("Lock",19,Color.Red);Text(" 立即锁定",color=Color.Red)}
-   Text("密码集  ·  2.1.13",color=subdued,fontSize=13.sp)
+   Text("密码集  ·  2.1.14",color=subdued,fontSize=13.sp)
   }
  }
  @Composable private fun Detail(r:JSONObject,tick:Long){

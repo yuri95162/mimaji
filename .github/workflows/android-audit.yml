@@ -25,5 +25,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android-preview
-          path: ${{ runner.temp }}/Mimaji-2.1.13-preview.apk
+          path: ${{ runner.temp }}/Mimaji-2.1.14-preview.apk
           if-no-files-found: error

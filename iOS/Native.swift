@@ -627,7 +627,7 @@ struct NativeLibrary:View {
    if !saved.isEmpty{Text("已保存 · \(saved.count)").font(.subheadline.bold()).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading);records(saved)}
   }
  }
- func sync(){v.perform{try await v.load();v.message="同步完成"}}
+ func sync(){v.refreshVault(manual:true)}
  func changeTimeout(_ value:Int){
   guard var obj=v.data else{return}
   obj["timeout"]=value
@@ -665,7 +665,7 @@ struct NativeLibrary:View {
     HStack{
      Text("\(v.entries.filter{!$0.deleted}.count) 条记录").font(.subheadline)
      Spacer()
-     Button{sync()}label:{Label(v.busy ? "同步中…" : "立即同步",systemImage:"arrow.triangle.2.circlepath").font(.subheadline.bold()).padding(.horizontal,14).frame(height:38).background(.white.opacity(0.16),in:Capsule())}.disabled(v.busy)
+     Button{sync()}label:{Label(v.refreshing ? "同步中…" : "立即同步",systemImage:"arrow.triangle.2.circlepath").font(.subheadline.bold()).padding(.horizontal,14).frame(height:38).background(.white.opacity(0.16),in:Capsule())}.disabled(v.busy)
     }
    }.foregroundColor(.white).padding(19).background(Waves()).clipShape(RoundedRectangle(cornerRadius:23))
    Text("安全").font(.subheadline.bold()).foregroundColor(muted).padding(.leading,6)
@@ -721,7 +721,7 @@ struct NativeLibrary:View {
    }.padding(.horizontal,16).panel()
    MobileUpdateView()
    Button{v.lock()}label:{Label("立即锁定",systemImage:"lock.fill").foregroundColor(.red).frame(maxWidth:.infinity,minHeight:52)}.panel()
-   Text("密码集  ·  2.1.13").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
+   Text("密码集  ·  2.1.14").font(.caption).foregroundColor(muted).frame(maxWidth:.infinity).padding(.vertical,4)
   }
  }
  var dock:some View{
@@ -752,7 +752,7 @@ struct NativeLibrary:View {
       Group{
        switch tab{case 0:home;case 1:codes;case 2:generator;default:settings}
       }.insetPage()
-     }.id(tab == 0 && sort ? -1:tab).scrollDismissesKeyboard(.interactively).refreshable{v.perform{try await v.load()}}
+     }.id(tab == 0 && sort ? -1:tab).scrollDismissesKeyboard(.interactively).refreshable{v.refreshVault(manual:true)}
       .onChange(of:naming){on in
        if on{DispatchQueue.main.asyncAfter(deadline:.now()+0.36){if naming{withAnimation{proxy.scrollTo("saveGenerator",anchor:.bottom)}}}}
       }
@@ -823,7 +823,7 @@ struct NativeLibrary:View {
    try? await Task.sleep(nanoseconds:12_000_000_000)
    if Task.isCancelled{return}
 
-   if draft==nil && !groupManager && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.perform{try await v.load(silent:true)}}
+   if draft==nil && !groupManager && !organize && !dav && !review && !bin && !naming && !purge && !v.busy && !v.needsCode && !v.conflict{v.refreshVault()}
   }}
  }
 }
@@ -1352,6 +1352,9 @@ struct ActivityPanel:View {
  @State private var loading=false
  private func reload() async{
   guard !loading else{return}
+  guard let grant=v.data?["mailGrant"] as? String,grant.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil else{
+   lines=[];failure="当前密码库没有收件授权。需要收件时，请在网页端「设置 → 邮件访问保护」完成配对，再同步密码库。";return
+  }
   loading=true;defer{loading=false}
   do{
    let (bytes,_)=try await v.send("/api/inbox/log")
@@ -1366,7 +1369,7 @@ struct ActivityPanel:View {
      Label(v.reconnecting ? "正在重新连接" : (v.online ? "已连接":"离线只读"),systemImage:v.online ? "checkmark.circle.fill":"icloud.slash")
      if let date=v.lastSync{Text("上次成功 · "+date.formatted(date:.abbreviated,time:.standard)).font(.footnote).foregroundStyle(.secondary)}
      if !v.online && !v.syncProblem.isEmpty{Text(v.syncProblem).font(.footnote)}
-     if !v.online{Button("重新同步"){v.perform{try await v.load()}}.disabled(v.busy)}
+     if !v.online{Button("重新同步"){v.refreshVault(manual:true)}.disabled(v.busy)}
     }
     Section("NAS 收件 · 北京时间"){
      if loading{ProgressView("读取收件日志…")}
@@ -1378,7 +1381,7 @@ struct ActivityPanel:View {
      ForEach(lines.indices,id:\.self){i in Text(lines[i]).font(.subheadline)}
     }
     Section("本机活动"){ForEach(v.events.indices,id:\.self){i in Text(v.events[i]).font(.subheadline)}}
-   }.refreshable{await reload()}.navigationTitle("活动日志").navigationBarTitleDisplayMode(.inline).toolbar{Button("完成"){dismiss()}}
+   }.refreshable{await reload()}.onChange(of:v.data?["mailGrant"] as? String){_ in Task{await reload()}}.navigationTitle("活动日志").navigationBarTitleDisplayMode(.inline).toolbar{Button("完成"){dismiss()}}
   }.task{await reload()}
  }
 }
@@ -1856,6 +1859,7 @@ struct AutoBackupPanel:View{
      let (data,_)=try await v.send("/api/backups")
      guard let obj=try JSONSerialization.jsonObject(with:data) as? Row,let text=obj["summary"] as? String else{throw Issue("格式错误")}
      var lines=[text]
+     if text.hasPrefix("未启用 NAS 定时备份"){lines.append("NAS 计划任务独立于密码库同步。启用时请将容器环境变量 MIMAJI_DAILY 设为 1，保留原数据卷，确认 /backups 已挂载且可写，再重新创建容器。")}
      for r in (obj["events"] as? [Row] ?? []).prefix(10){
       let d=Date(timeIntervalSince1970:(r["at"] as? Double ?? 0)/1000)
       lines.append(d.formatted()+"  "+(r["message"] as? String ?? ""))
@@ -1886,6 +1890,9 @@ private struct MobileUpdateView:View {
  }
  private func fetch(_ url:URL) async throws -> Data{
   let config=URLSessionConfiguration.ephemeral
+  config.requestCachePolicy = .reloadIgnoringLocalCacheData
+  config.timeoutIntervalForRequest=45
+  config.timeoutIntervalForResource=180
   config.httpShouldSetCookies=false
   config.urlCredentialStorage=nil
   let session=URLSession(configuration:config)
@@ -1898,7 +1905,7 @@ private struct MobileUpdateView:View {
   guard http.statusCode==200 else{throw Issue("GitHub HTTP "+String(http.statusCode))}
   return data
  }
- private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.13"}
+ private var current:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.14"}
  @State private var showing=false
  @State private var checking=false
  @State private var notes=""
@@ -1980,6 +1987,34 @@ private struct MobileUpdateView:View {
    .task{if Date().timeIntervalSince(lastCheck)>1800{await refresh()}}
    .sheet(isPresented:$showing){details.presentationDetents([.medium,.large]).presentationDragIndicator(.visible).interactiveDismissDisabled(downloading)}
  }
+ private func download(_ item:Release) async throws -> URL{
+  let alternate=repo.appendingPathComponent("releases/latest/download/"+item.name)
+  for address in [item.url,alternate]{
+   do{
+    let config=URLSessionConfiguration.ephemeral
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.httpShouldSetCookies=false;config.urlCredentialStorage=nil
+    config.timeoutIntervalForRequest=45;config.timeoutIntervalForResource=240
+    let transfer=URLSession(configuration:config)
+    defer{transfer.finishTasksAndInvalidate()}
+    let (tmp,response)=try await transfer.download(from:address)
+    try Task.checkCancellation()
+    guard let http=response as? HTTPURLResponse else{throw Issue("下载响应异常")}
+    guard http.statusCode==200 else{throw Issue("GitHub 下载失败 · HTTP "+String(http.statusCode))}
+    let data=try Data(contentsOf:tmp,options:.mappedIfSafe)
+    guard data.count==item.size else{throw Issue("下载不完整或内容被替换，请检查代理分流。")}
+    guard SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==item.sha256 else{throw Issue("文件校验失败，已停止使用该文件。")}
+    let url=FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
+    try data.write(to:url,options:[.atomic,.completeFileProtection])
+    return url
+   }catch{
+    try Task.checkCancellation()
+    if address==alternate{throw error}
+    status="首次下载失败，正在尝试备用地址…"
+   }
+  }
+  throw Issue("无法获取安装文件")
+ }
  private var details:some View{
   VStack(alignment:.leading,spacing:14){
    HStack{
@@ -1999,6 +2034,9 @@ private struct MobileUpdateView:View {
     Text(notes.isEmpty ? "更新来自 GitHub Releases。请先备份密码库，保留原应用和签名账号。" : notes)
      .font(.subheadline).lineSpacing(4).frame(maxWidth:.infinity,alignment:.leading).padding(14)
    }.background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
+   if let item=available,file==nil{
+    Link("在浏览器中下载 IPA",destination:item.url).font(.footnote)
+   }
    HStack(spacing:12){
     Link("GitHub",destination:repo)
     Link("发布页",destination:URL(string:page)!)
@@ -2016,14 +2054,12 @@ private struct MobileUpdateView:View {
      guard downloading,let item=available else{return}
      status="正在下载并校验…"
      do{
-      let origin=v.host
-      let data=try await fetch(item.url)
+      let url=try await download(item)
       try Task.checkCancellation()
-      guard v.open,origin==v.host,data.count==item.size,SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined()==item.sha256 else{throw Issue("校验失败")}
-      let url=FileManager.default.temporaryDirectory.appendingPathComponent(item.name)
-      try data.write(to:url,options:[.atomic,.completeFileProtection])
       file=url;status="下载完成，已校验文件。请继续签名安装。"
-     }catch{status="下载或校验失败，请重新检查更新"}
+     }catch let error as URLError{
+      status="GitHub 下载连接失败（"+String(error.code.rawValue)+"），可用浏览器下载。"
+     }catch{status=(error as? Issue)?.errorDescription ?? "无法保存安装文件，请检查可用空间。"}
      downloading=false
     }
  }

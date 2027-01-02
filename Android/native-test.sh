@@ -23,7 +23,7 @@ trap 'kill "$pid" || true' EXIT
  # Each hosted run has a fresh signing key. Isolate it from older previews.
  preview="cn.mimaji.personal.preview.r${GITHUB_RUN_ID:-0}a${GITHUB_RUN_ATTEMPT:-1}"
  gradle assembleRelease -PinstallPreview -PpreviewId="$preview" --max-workers=3
- apk="$RUNNER_TEMP/Mimaji-2.1.13-preview.apk"
+ apk="$RUNNER_TEMP/Mimaji-2.1.14-preview.apk"
  cp build/outputs/apk/release/*.apk "$apk"
  tools="$ANDROID_HOME/build-tools/35.0.0"
  "$tools/apksigner" verify --verbose --print-certs "$apk"
